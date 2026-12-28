@@ -3,7 +3,8 @@
 Pipeline Monitor does three things, over and over:
 
 1. **Collect** new logs from AWS.
-2. **Check** them against your rules, and check that expected data arrived.
+2. **Check** them against your rules, and check that expected data arrived
+   and looks right.
 3. **Record** the result as a good, warning, or bad event.
 
 ```mermaid
@@ -52,6 +53,7 @@ fixes or changes anything. If it stops, monitoring carries on.
 | Stored logs | 7 days, up to 200,000 records or 256 MiB |
 | Stored events | 7 days, up to 300,000 |
 | Expected deliveries | 8 pipelines, 12,000 checks a day |
+| Files it looks inside | 20 MB each |
 | Hermes investigations | 3 an hour, and 3 tries per problem |
 | One Hermes investigation | About 3 minutes |
 

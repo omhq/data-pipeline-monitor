@@ -14,5 +14,7 @@ class Check:
 
 CHECKS = {
     "object_exists": Check("s3_object", evaluate),
+    # Presence comes first; DeliveryChecks then reads the contents.
+    "object_content": Check("s3_object", evaluate),
     "event_observed": Check("collected_events", event_observed),
 }

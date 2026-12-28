@@ -6,7 +6,10 @@ from typing import Any
 import yaml
 
 from monitor.definition import compile_definition
-from monitor.pipeline_health.evidence import EvidenceReader
+from monitor.pipeline_health.evidence import (
+    EvidenceReader,
+    EvidenceUnavailable,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG: dict[str, Any] = {
@@ -63,7 +66,7 @@ def listing(
 
 
 class FakeReader(EvidenceReader):
-    """Answers listings from memory and records each requested prefix."""
+    """Answers from memory and records each requested read."""
 
     def __init__(
         self,
@@ -73,7 +76,16 @@ class FakeReader(EvidenceReader):
         super().__init__(store)
         self.respond = respond
         self.prefixes: list[str] = []
+        self.objects: dict[str, bytes] = {}
+        self.reads: list[str] = []
 
     def list_objects(self, bucket: str, prefix: str) -> dict[str, Any]:
         self.prefixes.append(prefix)
         return self.respond(prefix)
+
+    def read_object(self, bucket: str, key: str, max_bytes: int) -> bytes:
+        if key not in self.objects:
+            raise EvidenceUnavailable("not_found")
+
+        self.reads.append(key)
+        return self.objects[key]

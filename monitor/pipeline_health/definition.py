@@ -17,6 +17,7 @@ from observations.subscriptions import Consumer, manifest
 
 from . import identity, schedules
 from .adapters import ADAPTERS
+from .content import rules as content_rules
 from .evidence import Target
 
 VERSION = 5
@@ -62,13 +63,19 @@ class Expectation:
     name: str
     check: str
     source: Source
+    content: content_rules.ContentRules | None = None
 
     def describe(self) -> dict[str, object]:
-        return {
+        description: dict[str, object] = {
             "id": self.name,
             "check": self.check,
             "source": self.source.name,
         }
+
+        if self.content is not None:
+            description["content"] = dict(self.content.settings)
+
+        return description
 
 
 @dataclass(frozen=True)
@@ -176,8 +183,21 @@ def parse_expectation(
             identifier, "event_observed", log_source(source_id, value)
         )
 
+    raw = fields(value, {"folder", "file"}, {"rows", "fields", "format"})
+    source = file_source(
+        source_id, {"folder": raw["folder"], "file": raw["file"]}
+    )
+    settings = {
+        key: setting
+        for key, setting in raw.items()
+        if key not in {"folder", "file"}
+    }
+
     return Expectation(
-        identifier, "object_exists", file_source(source_id, value)
+        identifier,
+        "object_content" if settings else "object_exists",
+        source,
+        content_rules.parse(settings, raw["file"]) if settings else None,
     )
 
 

@@ -7,7 +7,7 @@ from typing import Any, Literal, Protocol
 
 from observations.query import event_presence
 
-type Status = Literal["pending", "pass", "fail", "unknown"]
+type Status = Literal["pending", "pass", "warn", "fail", "unknown"]
 
 
 class EvidenceUnavailable(RuntimeError):
@@ -47,6 +47,10 @@ class EvidenceReader(ABC):
     @abstractmethod
     def list_objects(self, bucket: str, prefix: str) -> dict[str, Any]:
         """Return one ListObjectsV2 page or raise EvidenceUnavailable."""
+
+    def read_object(self, bucket: str, key: str, max_bytes: int) -> bytes:
+        """Return a whole object or raise EvidenceUnavailable."""
+        raise EvidenceUnavailable("object_contents_not_supported")
 
     def find_event(
         self, target: Target, start: int, end: int, settle_seconds: int

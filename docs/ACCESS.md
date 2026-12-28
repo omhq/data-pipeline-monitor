@@ -30,7 +30,9 @@ health_resources:
 
 Your YAML rules can only use what is approved here.
 
-Delivery checks look for file names. They never open the files.
+Delivery checks look for file names. They only open a file when you add `rows` or
+`fields` [rules](OBSERVATION_CONFIG.md#check-what-is-inside) for it, and they never
+save its contents.
 
 ## Your AWS sign-in
 

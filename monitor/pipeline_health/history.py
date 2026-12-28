@@ -9,6 +9,8 @@ from .times import utc_text
 
 RETENTION_SECONDS = 7 * 86400
 RECHECK_SECONDS = 60
+# The file is there, so only a replacement can change the outcome.
+CONTENT_RECHECK_SECONDS = 600
 MAX_OBSERVATIONS = 200000
 MAX_DELIVERIES = 100000
 
@@ -97,6 +99,8 @@ class History:
     def save(self, result: dict[str, Any]) -> None:
         now = result["observed_at"]
         status = result["status"]
+        settled = "content" in result or result["reason"] == "object_too_large"
+        recheck = CONTENT_RECHECK_SECONDS if settled else RECHECK_SECONDS
 
         with closing(self.connect()) as database, database:
             database.execute("BEGIN IMMEDIATE")
@@ -153,7 +157,7 @@ class History:
                     result["check_id"],
                     result["source"],
                     result["pipeline_id"],
-                    now + RECHECK_SECONDS,
+                    now + recheck,
                     status,
                     now if status == "fail" else None,
                     now,

@@ -17,8 +17,8 @@ from ..evidence import (
 
 def key_presence(
     response: dict[str, Any], bucket: str, key: str
-) -> tuple[bool, bool]:
-    """Return whether a key was listed and whether the page is conclusive."""
+) -> tuple[int | None, bool]:
+    """Return a listed key's size and whether the page is conclusive."""
     contents = response.get("Contents", [])
 
     if type(contents) is not list or any(
@@ -46,7 +46,8 @@ def key_presence(
         and not response.get("NextContinuationToken")
         and all(item["Key"].startswith(key) for item in contents)
     )
-    return any(item["Key"] == key for item in contents), complete
+    sizes = [item["Size"] for item in contents if item["Key"] == key]
+    return sizes[0] if sizes else None, complete
 
 
 class S3ObjectAdapter:
@@ -160,7 +161,7 @@ class S3ObjectAdapter:
         )
 
         try:
-            exists, complete = key_presence(
+            size, complete = key_presence(
                 reader.list_objects(bucket, key), bucket, key
             )
         except EvidenceUnavailable:
@@ -171,8 +172,17 @@ class S3ObjectAdapter:
                 limitation,
             )
 
+        facts: dict[str, bool | int | str | None] = {
+            "exists": True
+            if size is not None
+            else (False if complete else None)
+        }
+
+        if size is not None:
+            facts["size_bytes"] = size
+
         return Observation(
-            {"exists": True if exists else (False if complete else None)},
+            facts,
             "complete" if complete else "partial",
             "object_listing_complete"
             if complete
