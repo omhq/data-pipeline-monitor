@@ -1,5 +1,5 @@
 [Unit]
-Description=Publish Hermes Lab runtime health heartbeat
+Description=Publish the monitoring host's health heartbeat
 After=docker.service network-online.target
 
 [Service]

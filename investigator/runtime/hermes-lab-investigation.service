@@ -2,7 +2,7 @@
 Description=Investigate one incident from the durable queue
 Wants=hermes-lab-runtime.service network-online.target
 After=hermes-lab-runtime.service network-online.target
-PartOf=hermes-lab.target
+PartOf=hermes-lab-agent.target
 ConditionPathExists=/srv/hermes-lab/ops/enabled
 
 [Service]
@@ -11,7 +11,7 @@ User=ec2-user
 Group=ec2-user
 UMask=0077
 WorkingDirectory=/srv/hermes-lab/code
-ExecStart=/usr/bin/python3.14 -m investigator.runtime.investigation_worker --config /etc/hermes-lab/executor.json --findings /srv/hermes-lab/findings
+ExecStart=/usr/bin/python3.14 -m investigator.runtime.investigation_worker --config /etc/hermes-lab/executor.json --findings /srv/hermes-lab/findings --events /var/lib/hermes-lab-observations/events.sqlite3
 TimeoutStartSec=330
 TimeoutStopSec=45
 NoNewPrivileges=true

@@ -5,6 +5,7 @@ from typing import Any
 
 from .models import Event, Source
 
+FILENAME = "observations.sqlite3"
 RETENTION_MS = 7 * 86400 * 1000
 MAX_EVENTS = 200000
 MAX_PAYLOAD_BYTES = 256 * 1024 * 1024

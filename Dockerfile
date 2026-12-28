@@ -17,6 +17,7 @@ COPY collector collector
 COPY aws_access aws_access
 COPY observations observations
 COPY incidents incidents
+COPY monitor monitor
 COPY investigator investigator
 COPY tool_boundary tool_boundary
 COPY pipeline pipeline

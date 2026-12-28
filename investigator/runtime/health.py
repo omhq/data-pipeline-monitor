@@ -4,13 +4,18 @@ import shutil
 import sqlite3
 import subprocess
 import time
+from contextlib import closing
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from investigator.logging_config import configure_logging
+from monitor import state
+from observations.console import configure_logging
+
+from .services import MONITOR_TIMERS, hermes_enabled
 
 ROOT = Path("/srv/hermes-lab")
+STALE_SECONDS = 600
 LOGGER = logging.getLogger(__name__)
 
 
@@ -56,6 +61,115 @@ def backup_fresh(operations: dict[str, Any]) -> bool:
     return time.time() - value["last_backup_at"] < 36 * 3600
 
 
+def active(unit: str) -> bool:
+    return (
+        subprocess.run(["systemctl", "is-active", "--quiet", unit]).returncode
+        == 0
+    )
+
+
+def heartbeat(path: Path, name: str, issues: list[str]) -> dict[str, Any]:
+    """Read a job's last status, reporting it when missing or stale."""
+    try:
+        value = json.loads(path.read_text())
+
+        if time.time() - value["completed_at"] > STALE_SECONDS:
+            issues.append(f"{name}_stale")
+    except OSError, ValueError, KeyError, TypeError:
+        issues.append(f"{name}_heartbeat_missing")
+        return {}
+
+    return value
+
+
+def monitor_issues() -> list[str]:
+    issues = [
+        unit.removeprefix("hermes-lab-")
+        .removesuffix(".timer")
+        .replace("-", "_")
+        + "_timer_stopped"
+        for unit in MONITOR_TIMERS
+        if not active(unit)
+    ]
+    poll = heartbeat(state.DIRECTORY / "last-poll.json", "poller", issues)
+
+    if any(
+        source.get("status") != "ready"
+        for source in poll.get("sources", {}).values()
+    ):
+        issues.append("collector_source_degraded")
+
+    rules = heartbeat(
+        state.DIRECTORY / "last-log-rules.json", "log_rules", issues
+    )
+
+    if rules and rules.get("status") not in {"ready", "disabled"}:
+        issues.append("log_rules_degraded")
+
+    checks = heartbeat(
+        state.DIRECTORY / "last-pipeline-health.json",
+        "pipeline_health",
+        issues,
+    )
+
+    if checks.get("check_errors", 0):
+        issues.append("pipeline_health_checks_failed")
+
+    return issues
+
+
+def agent_issues() -> list[str]:
+    issues = []
+
+    if not active("hermes-lab-executor.service"):
+        issues.append("executor_stopped")
+    if not active("hermes-lab-investigation.timer"):
+        issues.append("investigation_timer_stopped")
+
+    for name in ("hermes-lab-tools", "hermes-lab-runtime"):
+        response = subprocess.run(
+            ["docker", "inspect", "--format", "{{json .State}}", name],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        container = (
+            json.loads(response.stdout) if response.returncode == 0 else {}
+        )
+
+        if (
+            not container.get("Running")
+            or container.get("Health", {}).get("Status") == "unhealthy"
+        ):
+            issues.append(name + "_stopped")
+
+    worker = heartbeat(
+        ROOT / "findings/last-investigation.json", "investigation", issues
+    )
+
+    if worker.get("event_intake") == "failed":
+        issues.append("event_intake_failed")
+
+    database = ROOT / "findings/incidents.sqlite3"
+
+    if database.exists():
+        with closing(
+            sqlite3.connect(f"file:{database}?mode=ro", uri=True)
+        ) as ledger:
+            exhausted = ledger.execute(
+                """
+                SELECT COUNT(*) FROM incidents
+                WHERE status = 'exhausted' AND detected_at > ?
+                """,
+                (int(time.time()) - 86400,),
+            ).fetchone()[0]
+
+        if exhausted:
+            issues.append("investigations_exhausted")
+
+    return issues
+
+
 def healthy() -> dict[str, Any]:
     issues = []
 
@@ -65,128 +179,10 @@ def healthy() -> dict[str, Any]:
     enabled = (ROOT / "ops/enabled").exists()
 
     if enabled:
-        if subprocess.run(
-            [
-                "systemctl",
-                "is-active",
-                "--quiet",
-                "hermes-lab-pipeline-health.timer",
-            ]
-        ).returncode:
-            issues.append("pipeline_health_timer_stopped")
+        issues.extend(monitor_issues())
 
-        try:
-            health_tick = json.loads(
-                (ROOT / "findings/last-pipeline-health.json").read_text()
-            )
-
-            if health_tick.get("check_errors", 0):
-                issues.append("pipeline_health_checks_failed")
-
-            if time.time() - health_tick["completed_at"] > 600:
-                issues.append("pipeline_health_scheduler_stale")
-        except OSError, ValueError, KeyError:
-            issues.append("pipeline_health_heartbeat_missing")
-
-        if subprocess.run(
-            [
-                "systemctl",
-                "is-active",
-                "--quiet",
-                "hermes-lab-executor.service",
-            ]
-        ).returncode:
-            issues.append("executor_stopped")
-
-        for name in ("hermes-lab-tools", "hermes-lab-runtime"):
-            response = subprocess.run(
-                ["docker", "inspect", "--format", "{{json .State}}", name],
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            state = (
-                json.loads(response.stdout) if response.returncode == 0 else {}
-            )
-
-            if (
-                not state.get("Running")
-                or state.get("Health", {}).get("Status") == "unhealthy"
-            ):
-                issues.append(name + "_stopped")
-
-        if subprocess.run(
-            ["systemctl", "is-active", "--quiet", "hermes-lab-poller.timer"]
-        ).returncode:
-            issues.append("poller_timer_stopped")
-
-        try:
-            heartbeat = json.loads(
-                (ROOT / "findings/last-poll.json").read_text()
-            )
-            last = heartbeat["completed_at"]
-
-            if time.time() - last > 600:
-                issues.append("poller_stale")
-            if any(
-                source.get("status") != "ready"
-                for source in heartbeat.get("sources", {}).values()
-            ):
-                issues.append("collector_source_degraded")
-        except OSError, ValueError, KeyError:
-            issues.append("poller_heartbeat_missing")
-
-        if subprocess.run(
-            ["systemctl", "is-active", "--quiet", "hermes-lab-log-rules.timer"]
-        ).returncode:
-            issues.append("log_rules_timer_stopped")
-
-        try:
-            consumer = json.loads(
-                (ROOT / "findings/last-log-rules.json").read_text()
-            )
-
-            if time.time() - consumer["completed_at"] > 600:
-                issues.append("log_rules_consumer_stale")
-            if consumer["status"] not in {"ready", "disabled"}:
-                issues.append("log_rules_consumer_degraded")
-        except OSError, ValueError, KeyError:
-            issues.append("log_rules_heartbeat_missing")
-
-        if subprocess.run(
-            [
-                "systemctl",
-                "is-active",
-                "--quiet",
-                "hermes-lab-investigation.timer",
-            ]
-        ).returncode:
-            issues.append("investigation_timer_stopped")
-
-        try:
-            worker = json.loads(
-                (ROOT / "findings/last-investigation.json").read_text()
-            )
-
-            if time.time() - worker["completed_at"] > 600:
-                issues.append("investigation_worker_stale")
-        except OSError, ValueError, KeyError:
-            issues.append("investigation_heartbeat_missing")
-
-        dbfile = ROOT / "findings/incidents.sqlite3"
-
-        if dbfile.exists():
-            with sqlite3.connect(f"file:{dbfile}?mode=ro", uri=True) as db:
-                exhausted = db.execute(
-                    """
-                    SELECT COUNT(*) FROM incidents
-                    WHERE status = 'exhausted' AND detected_at > ?
-                    """,
-                    (int(time.time()) - 86400,),
-                ).fetchone()[0]
-
-                if exhausted:
-                    issues.append("investigations_exhausted")
+        if hermes_enabled():
+            issues.extend(agent_issues())
 
     return {
         "healthy": not issues,

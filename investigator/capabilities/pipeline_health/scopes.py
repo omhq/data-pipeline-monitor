@@ -1,8 +1,7 @@
 from typing import Any
 
+from monitor.pipeline_health.evidence import Target
 from tool_boundary.models import ResourceContext
-
-from .observations import Target
 
 
 def context(

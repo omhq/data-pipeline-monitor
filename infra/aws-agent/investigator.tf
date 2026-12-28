@@ -2,9 +2,10 @@ locals {
   agent_configuration = yamldecode(file("${path.module}/../../investigator/runtime/config.yaml"))
   enabled_tool_packages = [
     for name in local.agent_configuration.plugins.enabled : name
-    if !contains(try(local.agent_configuration.plugins.disabled, []), name)
+    if var.hermes_enabled && !contains(try(local.agent_configuration.plugins.disabled, []), name)
   ]
-  cloudtrail_resource_names = try(local.agent_configuration.plugins.entries.hermes-cloudtrail.resource_names, [])
+  agent_cloudtrail_names    = try(local.agent_configuration.plugins.entries.hermes-cloudtrail.resource_names, [])
+  cloudtrail_resource_names = contains(local.enabled_tool_packages, "hermes-cloudtrail") ? local.agent_cloudtrail_names : var.cloudtrail_resource_names
   evidence_bucket_arn       = "arn:${data.aws_partition.current.partition}:s3:::${var.evidence_bucket_name}"
   evidence_log_group_arn    = "arn:${data.aws_partition.current.partition}:logs:${var.aws_region}:${var.expected_account_id}:log-group:${var.evidence_log_group}"
   collection_log_groups     = distinct(concat([var.evidence_log_group], var.collection_log_groups))
@@ -59,7 +60,7 @@ resource "aws_iam_role_policy" "investigator" {
         Action   = "logs:FilterLogEvents"
         Resource = [for group in local.collection_log_groups : "arn:${data.aws_partition.current.partition}:logs:${var.aws_region}:${var.expected_account_id}:log-group:${group}:*"]
       }
-      ], contains(local.enabled_tool_packages, "hermes-cloudtrail") ? [
+      ], length(local.cloudtrail_resource_names) > 0 ? [
       {
         Sid      = "ReadCloudTrailHistory"
         Effect   = "Allow"
@@ -164,6 +165,7 @@ output "investigator" {
     host_role_arn                = aws_iam_role.hermes.arn
     account_id                   = var.expected_account_id
     region                       = var.aws_region
+    hermes_enabled               = var.hermes_enabled
     bucket                       = var.evidence_bucket_name
     log_group                    = var.evidence_log_group
     log_group_arn                = local.evidence_log_group_arn

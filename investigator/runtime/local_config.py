@@ -11,7 +11,7 @@ from typing import Any
 from aws_access.configuration import AccessPolicy, CredentialError
 from aws_access.provider import Authenticated, CredentialProvider
 from collector.execution import CollectionError
-from investigator.logging_config import configure_logging
+from observations.console import configure_logging
 from observations.yaml import dump_yaml
 from tool_boundary.wire import ExecutionError
 

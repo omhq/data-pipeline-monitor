@@ -6,18 +6,18 @@ CONFIG_SOURCE ?=
 FROM_TERRAFORM ?=
 ARGS ?=
 
-.PHONY: help configure credentials build up start stop down restart status logs login chat shell test check format dev
+.PHONY: help configure credentials build up start stop down restart status events logs login chat shell test check format dev
 
 help:
 	@printf '%s\n' \
 	  'make configure AWS_PROFILE=YOUR_PROFILE  Configure an explicit profile and local resources' \
 	  'make up                               Run with live logs; Ctrl+C stops the local containers' \
-	  'make login                            Authenticate this local Hermes installation' \
-	  'make chat                             Open Hermes chat (ARGS="--minutes 15")' \
+	  'make events                           List monitoring events (ARGS="--level bad")' \
 	  'make status | logs | shell            Inspect the local runtime host' \
 	  'make stop | start | restart            Control the shared runtime services' \
 	  'make down                             Stop the host; keep all saved state' \
 	  'make credentials AWS_PROFILE=YOUR_PROFILE  Refresh the selected AWS credentials' \
+	  'make login | chat                     Use optional Hermes when hermes_enabled is true' \
 	  'make test | check                     Run tests or checks in disposable containers' \
 	  'make format                           Format and fix lint in a disposable container' \
 	  'make dev ARGS="python --version"        Run an ad hoc command in a disposable container'
@@ -55,6 +55,9 @@ restart:
 status:
 	$(COMPOSE) exec runtime labctl status
 
+events:
+	$(COMPOSE) exec runtime labctl events $(ARGS)
+
 logs:
 	$(COMPOSE) exec runtime journalctl -f -u 'hermes-lab-*' -u hermes-local-host.service $(ARGS)
 
@@ -75,7 +78,7 @@ check:
 	$(COMPOSE) build test
 	$(COMPOSE) run --rm --no-deps test python -m ruff format --no-cache --check .
 	$(COMPOSE) run --rm --no-deps test python -m ruff check --no-cache .
-	$(COMPOSE) run --rm --no-deps -e PYTHONPYCACHEPREFIX=/tmp/hermes-pycache test python -m compileall -q aws_access observations collector incidents tool_boundary investigator pipeline evals tests
+	$(COMPOSE) run --rm --no-deps -e PYTHONPYCACHEPREFIX=/tmp/hermes-pycache test python -m compileall -q aws_access observations collector incidents tool_boundary monitor investigator pipeline evals tests
 
 format:
 	$(COMPOSE) build test

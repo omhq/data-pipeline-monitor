@@ -99,6 +99,23 @@ variable "evidence_log_group" {
   }
 }
 
+variable "hermes_enabled" {
+  description = "Install the optional Hermes agent. Monitoring runs without it."
+  type        = bool
+  default     = false
+}
+
+variable "cloudtrail_resource_names" {
+  description = "Exact CloudTrail ResourceName values approved for collection. The agent YAML list applies instead while its hermes-cloudtrail package is enabled."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = length(var.cloudtrail_resource_names) <= 50 && length(distinct(var.cloudtrail_resource_names)) == length(var.cloudtrail_resource_names) && alltrue([for name in var.cloudtrail_resource_names : length(trimspace(name)) > 0])
+    error_message = "Supply at most fifty unique, nonempty resource names."
+  }
+}
+
 variable "sqs_queue_arns" {
   description = "Exact existing queue ARNs approved for optional SQS metadata reads."
   type        = list(string)

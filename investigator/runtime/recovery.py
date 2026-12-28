@@ -5,7 +5,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from investigator.cli_output import write_json
+from observations.console import write_json
 
 if TYPE_CHECKING:
     from investigator.runtime.iam_policy_checks import AwsRequest

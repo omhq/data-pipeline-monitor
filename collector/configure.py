@@ -4,10 +4,10 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from observations.console import configure_logging
 from observations.files import install_bytes
 from observations.yaml import dump_yaml
 
-from .cli import configure_logging
 from .definition import load
 
 LOGGER = logging.getLogger(__name__)

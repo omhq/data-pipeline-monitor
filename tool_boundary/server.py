@@ -6,10 +6,11 @@ import socket
 import socketserver
 import struct
 import threading
-import time
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, cast
+
+from observations.console import configure_logging
 
 from .audit import AuditLog
 from .executor import Executor
@@ -23,7 +24,7 @@ LOGGER = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from .contracts import ToolExtension
 
-type ExtensionFactory = Callable[[dict[str, Any], Path, Path], ToolExtension]
+type ExtensionFactory = Callable[[dict[str, Any], Path], ToolExtension]
 
 
 class Handler(socketserver.BaseRequestHandler):
@@ -98,12 +99,6 @@ class Handler(socketserver.BaseRequestHandler):
         executor = server.executor
         owner = self.owner_uid if server.collector else None
 
-        if executor.extension is not None:
-            response = executor.extension.control(executor, request)
-
-            if response is not None:
-                return response
-
         if operation == "open":
             fields(request, {"operation", "context"}, set())
 
@@ -169,14 +164,7 @@ class Server(socketserver.UnixStreamServer):
 
 
 def main(extension_factory: ExtensionFactory | None = None) -> None:
-    formatter = logging.Formatter(
-        "%(asctime)sZ %(levelname)s %(name)s: %(message)s",
-        datefmt="%Y-%m-%dT%H:%M:%S",
-    )
-    formatter.converter = time.gmtime
-    handler = logging.StreamHandler()
-    handler.setFormatter(formatter)
-    logging.basicConfig(level=logging.INFO, handlers=[handler])
+    configure_logging()
 
     parser = argparse.ArgumentParser()
 
@@ -185,7 +173,7 @@ def main(extension_factory: ExtensionFactory | None = None) -> None:
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--capability-config", type=Path)
     parser.add_argument("--collection-plan", type=Path)
-    parser.add_argument("--observation-store", type=Path)
+    parser.add_argument("--monitor-state", type=Path)
     parser.add_argument(
         "--collector-dir",
         type=Path,
@@ -200,8 +188,8 @@ def main(extension_factory: ExtensionFactory | None = None) -> None:
 
     if args.collection_plan is not None:
         config["collection_plan"] = str(args.collection_plan)
-    if args.observation_store is not None:
-        config["observation_store"] = str(args.observation_store)
+    if args.monitor_state is not None:
+        config["monitor_state"] = str(args.monitor_state)
 
     backend = AwsBackend(config)
     audit = AuditLog(args.state_dir / "audit.jsonl")
@@ -211,9 +199,7 @@ def main(extension_factory: ExtensionFactory | None = None) -> None:
         if args.capability_config is None:
             parser.error("The installed capability requires its configuration")
 
-        extension = extension_factory(
-            config, args.state_dir, args.capability_config
-        )
+        extension = extension_factory(config, args.capability_config)
     elif args.capability_config is not None:
         parser.error("This entry point does not install a capability")
 

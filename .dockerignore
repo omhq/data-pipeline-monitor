@@ -10,6 +10,8 @@
 !observations/**
 !incidents/
 !incidents/**
+!monitor/
+!monitor/**
 !investigator/
 !investigator/**
 !tool_boundary/

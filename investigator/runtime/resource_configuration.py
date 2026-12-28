@@ -8,6 +8,7 @@ from observations.yaml import load_yaml
 from tool_boundary.catalog import ToolPackages
 
 from .deploy import PROJECT_ROOT, validate_tool_configuration
+from .services import selects_hermes
 
 RESOURCE_FIELDS = {
     "account_id",
@@ -15,6 +16,7 @@ RESOURCE_FIELDS = {
     "bucket",
     "log_group",
     "collection_log_groups",
+    "hermes_enabled",
     "tool_packages",
     "cloudtrail_resource_names",
     "sqs_queue_arns",
@@ -44,23 +46,28 @@ def configure_resources(
     }:
         raise ValueError("Invalid local authentication configuration")
 
-    selected = ToolPackages.from_agent_config(
-        load_yaml(PROJECT_ROOT / "investigator/runtime/config.yaml")
-    )
     configuration = {
         key: value
         for key, value in definition.items()
         if key in RESOURCE_FIELDS
     }
-    configuration.setdefault("tool_packages", list(selected.enabled))
-    configuration.setdefault(
-        "cloudtrail_resource_names",
-        selected.options.get("hermes-cloudtrail", {}).get(
-            "resource_names", []
-        ),
-    )
+
+    if selects_hermes(configuration):
+        selected = ToolPackages.from_agent_config(
+            load_yaml(PROJECT_ROOT / "investigator/runtime/config.yaml")
+        )
+        configuration.setdefault("tool_packages", list(selected.enabled))
+        configuration.setdefault(
+            "cloudtrail_resource_names",
+            selected.options.get("hermes-cloudtrail", {}).get(
+                "resource_names", []
+            ),
+        )
 
     for key, value in (
+        ("hermes_enabled", False),
+        ("tool_packages", []),
+        ("cloudtrail_resource_names", []),
         ("collection_log_groups", []),
         ("sqs_queue_arns", []),
         ("lambda_function_arns", []),

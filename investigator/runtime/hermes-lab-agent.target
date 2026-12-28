@@ -1,0 +1,6 @@
+[Unit]
+Description=Optional Hermes investigation of monitoring events
+Wants=hermes-lab-executor.service hermes-lab-tools.service hermes-lab-runtime.service hermes-lab-investigation.timer hermes-lab-notifications.timer
+
+[Install]
+WantedBy=multi-user.target

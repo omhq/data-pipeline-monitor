@@ -31,9 +31,6 @@ class CloudTrailConnector(AwsConnector):
             raise CollectionError("invalid_configuration")
 
         self.resources = tuple(resources)
-        self.enabled = "hermes-cloudtrail" in configuration.get(
-            "tool_packages", []
-        )
 
     @staticmethod
     def valid_location(value: object) -> bool:
@@ -44,7 +41,7 @@ class CloudTrailConnector(AwsConnector):
         )
 
     def authorize_location(self, location: str) -> None:
-        if not self.enabled or location not in self.resources:
+        if location not in self.resources:
             raise CollectionError("resource_not_allowed")
 
     def _read(

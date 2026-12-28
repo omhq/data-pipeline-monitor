@@ -89,6 +89,11 @@ def connect(path: str | Path) -> sqlite3.Connection:
                 spans TEXT NOT NULL,
                 PRIMARY KEY(source_key, event_id, rule_id, rule_revision)
             );
+            CREATE TABLE IF NOT EXISTS intake_progress (
+                pool_id TEXT PRIMARY KEY,
+                sequence INTEGER NOT NULL,
+                start_at INTEGER NOT NULL
+            );
             CREATE INDEX IF NOT EXISTS log_matches_incident
             ON log_matches(incident_id);
             CREATE INDEX IF NOT EXISTS attempts_incident

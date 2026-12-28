@@ -15,7 +15,8 @@ from .deploy import PROJECT_ROOT, ssh_command, terraform_output
 def build_archive(root: Path = PROJECT_ROOT) -> bytes:
     paths = [
         root / "investigator/__init__.py",
-        root / "investigator/cli_output.py",
+        root / "observations/__init__.py",
+        root / "observations/console.py",
         root / "investigator/tools/__init__.py",
         root / "investigator/runtime/__init__.py",
         root / "investigator/runtime/image.txt",

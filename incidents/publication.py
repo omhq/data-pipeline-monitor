@@ -3,7 +3,7 @@ import json
 import sqlite3
 from typing import Any, Literal
 
-from .specification import validate_investigation
+SEVERITIES = {"warning": 1, "error": 2, "critical": 3}
 
 
 def publish(
@@ -17,9 +17,11 @@ def publish(
     severity: str,
     definition: dict[str, Any],
     account: str,
-) -> str:
-    """Publish an idempotent incident and its immutable prompt snapshot."""
-    validate_investigation(definition["investigation"], defaults=True)
+) -> None:
+    """Queue an incident once; a repeat can only raise its severity."""
+    if severity not in SEVERITIES:
+        raise ValueError("Unsupported incident severity")
+
     serialized = json.dumps(definition, sort_keys=True)
     revision = hashlib.sha256(serialized.encode()).hexdigest()
     database.execute(
@@ -44,4 +46,12 @@ def publish(
             account,
         ),
     )
-    return revision
+    previous = database.execute(
+        "SELECT severity FROM incidents WHERE id = ?", (identifier,)
+    ).fetchone()[0]
+
+    if SEVERITIES.get(previous, 0) < SEVERITIES[severity]:
+        database.execute(
+            "UPDATE incidents SET severity = ? WHERE id = ?",
+            (severity, identifier),
+        )

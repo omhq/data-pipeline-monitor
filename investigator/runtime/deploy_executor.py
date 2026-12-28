@@ -7,7 +7,7 @@ import subprocess
 import tarfile
 from pathlib import Path
 
-from investigator.logging_config import configure_logging
+from observations.console import configure_logging
 
 from .deploy import (
     PROJECT_ROOT,
@@ -22,17 +22,15 @@ LOGGER = logging.getLogger(__name__)
 def build_archive(root: Path = PROJECT_ROOT) -> bytes:
     output = io.BytesIO()
     paths = list((root / "tool_boundary").rglob("*.py")) + [
-        root / "incidents/__init__.py",
-        root / "incidents/specification.py",
         root / "investigator/__init__.py",
-        root / "investigator/logging_config.py",
-        root / "investigator/cli_output.py",
         root / "investigator/runtime/__init__.py",
         root / "investigator/runtime/verify_executor.py",
         root / "investigator/runtime/install_executor.py",
+        root / "investigator/runtime/services.py",
         root / "investigator/runtime/hermes-lab-executor.service",
     ]
     paths.extend((root / "investigator/capabilities").rglob("*.py"))
+    paths.extend((root / "monitor").rglob("*.py"))
     paths.extend((root / "observations").rglob("*.py"))
     paths.extend((root / "aws_access").rglob("*.py"))
 

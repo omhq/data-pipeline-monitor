@@ -1,32 +1,60 @@
+import grp
 import json
 import logging
 import os
+import pwd
 import shutil
 import sqlite3
 import subprocess
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 from pathlib import Path
 from typing import Any
 
 from incidents.database import UnsupportedLedger, validate_schema
-from investigator.logging_config import configure_logging
+from monitor.state import DIRECTORY
+from observations.console import configure_logging
+from observations.files import install_bytes
 from tool_boundary.catalog import ToolPackages
 
-from . import observation_state
+from . import monitor_state
 from .containers import validate_image, verify_image_python
-from .locking import investigation_lock
-from .notification_store import (
-    DATABASE_NAME,
-)
+from .locking import LOCK_PATH, investigation_lock
+from .notification_store import DATABASE_NAME
 from .notification_store import (
     validate_schema as validate_notifications,
+)
+from .services import (
+    AGENT_JOBS,
+    AGENT_SERVICES,
+    AGENT_TARGET,
+    AGENT_TIMERS,
+    MONITOR_JOBS,
+    MONITOR_TARGET,
+    MONITOR_TIMERS,
+    RUNTIME_CONFIG,
+    selects_hermes,
 )
 from .sessions import SessionUnavailable
 
 ROOT = Path("/srv/hermes-lab")
 RELEASE = Path(__file__).resolve().parents[2]
 OPS = ROOT / "ops"
+UNITS = Path("/etc/systemd/system")
+MONITOR_UNITS = (
+    MONITOR_TARGET,
+    *MONITOR_TIMERS,
+    *MONITOR_JOBS,
+    "hermes-lab-health.timer",
+    "hermes-lab-health.service",
+)
+AGENT_UNITS = (
+    AGENT_TARGET,
+    *AGENT_TIMERS,
+    *AGENT_JOBS,
+    *AGENT_SERVICES,
+    "hermes-lab-network-policy.service",
+)
 LOGGER = logging.getLogger(__name__)
 
 
@@ -45,13 +73,25 @@ def key(path: Path) -> None:
         run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path))
 
 
-def prepare_directories() -> None:
-    directory(OPS)
+def prepare_monitor_state() -> None:
+    """Give collection and checks a store only this group can read."""
+    try:
+        group = grp.getgrnam("hermes-lab-executor").gr_gid
+    except KeyError:
+        run("groupadd", "--system", "hermes-lab-executor")
+        group = grp.getgrnam("hermes-lab-executor").gr_gid
 
+    DIRECTORY.mkdir(parents=True, exist_ok=True, mode=0o750)
+    os.chown(DIRECTORY, pwd.getpwnam("ec2-user").pw_uid, group)
+    DIRECTORY.chmod(0o750)
+
+
+def prepare_agent_directories() -> None:
     for folder in ("tool-home", "tool-workspace", "hermes", "workspace"):
         directory(ROOT / folder, 10000)
 
     directory(ROOT / "evidence", 1000, 0o755)
+    directory(ROOT / "findings", 1000)
     directory(OPS / "tool-client", 10000)
     directory(OPS / "tool-server", 0, 0o755)
 
@@ -132,91 +172,35 @@ def prepare_networks() -> None:
 
 
 def stop_services() -> None:
-    # Complete builds before stopping the currently running deployment.
-    units = Path("/etc/systemd/system")
-
-    if (units / "hermes-lab-log-rules.timer").exists():
-        run(
-            "systemctl",
-            "stop",
-            "hermes-lab-log-rules.timer",
-            "hermes-lab-log-rules.service",
-        )
-
-    if (units / "hermes-lab-pipeline-health.timer").exists():
-        run(
-            "systemctl",
-            "stop",
-            "hermes-lab-pipeline-health.timer",
-            "hermes-lab-pipeline-health.service",
-        )
-
-    if (units / "hermes-lab-notifications.timer").exists():
-        run(
-            "systemctl",
-            "stop",
-            "hermes-lab-notifications.timer",
-            "hermes-lab-notifications.service",
-        )
-
-    if (units / "hermes-lab-investigation.timer").exists():
-        run(
-            "systemctl",
-            "stop",
-            "hermes-lab-investigation.timer",
-            "hermes-lab-investigation.service",
-        )
-
-    if (units / "hermes-lab-health.timer").exists():
-        # Its entry point changes with the code symlink during layout upgrades.
-        # install_units resumes the timer after code and units agree again.
-        run(
-            "systemctl",
-            "stop",
-            "hermes-lab-health.timer",
-            "hermes-lab-health.service",
-        )
-    if (units / "hermes-lab-poller.timer").exists():
-        run("systemctl", "disable", "--now", "hermes-lab-poller.timer")
-    if (units / "hermes-lab-poller.service").exists():
-        run("systemctl", "stop", "hermes-lab-poller.service")
-
     # Stop through Hermes while its container is still alive, so its supported
     # lifecycle command persists stopped intent for the next s6 reconciliation.
-    subprocess.run(
-        [
-            "docker",
-            "exec",
-            "--user",
-            "hermes",
-            "hermes-lab-runtime",
-            "hermes",
-            "gateway",
-            "stop",
-        ],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        timeout=30,
-    )
+    if (UNITS / "hermes-lab-runtime.service").exists():
+        subprocess.run(
+            [
+                "docker",
+                "exec",
+                "--user",
+                "hermes",
+                "hermes-lab-runtime",
+                "hermes",
+                "gateway",
+                "stop",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+        )
 
+    # Every entry point changes with the code symlink, including health checks.
+    # install_units resumes them after code and units agree again.
     installed = [
         name
-        for name in (
-            "hermes-lab-runtime.service",
-            "hermes-lab-tools.service",
-            "hermes-lab.target",
-        )
-        if (units / name).exists()
+        for name in (*AGENT_UNITS, *MONITOR_UNITS)
+        if (UNITS / name).exists()
     ]
 
     if installed:
         run("systemctl", "stop", *installed)
-
-    subprocess.run(
-        ["docker", "stop", "-t", "20", "hermes-lab-runtime"],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
 
 
 def save_checkpoint(first: bool) -> tuple[dict[str, Any] | None, Path]:
@@ -233,7 +217,7 @@ def save_checkpoint(first: bool) -> tuple[dict[str, Any] | None, Path]:
         if (ROOT / folder).exists():
             shutil.copytree(ROOT / folder, offline / folder, symlinks=True)
 
-    observation_state.snapshot(ROOT, offline)
+    monitor_state.snapshot(ROOT, offline)
 
     return old_runtime, offline
 
@@ -241,8 +225,7 @@ def save_checkpoint(first: bool) -> tuple[dict[str, Any] | None, Path]:
 def activate_release(
     old_runtime: dict[str, Any] | None,
     offline: Path,
-    image: str,
-    tools_id: str,
+    images: dict[str, str],
 ) -> None:
     current = ROOT / "code"
 
@@ -270,15 +253,13 @@ def activate_release(
         )
 
     (OPS / "investigator.runtime.json").write_text(
-        json.dumps(
-            {
-                "hermes_image": image,
-                "tools_image": tools_id,
-                "release": str(RELEASE),
-            }
-        )
+        json.dumps({**images, "release": str(RELEASE)})
     )
+    install_bytes(RUNTIME_CONFIG, (ROOT / "investigator.json").read_bytes())
 
+
+def install_agent() -> None:
+    """Install the optional Hermes configuration, chat guide, and executor."""
     shutil.copy2(
         RELEASE / "investigator/runtime/config.yaml",
         ROOT / "hermes/config.yaml",
@@ -286,8 +267,6 @@ def activate_release(
     os.chown(ROOT / "hermes/config.yaml", 10000, 10000)
     (ROOT / "hermes/config.yaml").chmod(0o600)
 
-
-def install_units(was_running: bool) -> None:
     instructions = (RELEASE / "investigator/runbooks/CHAT.md").read_text()
     packages = ToolPackages.from_executor_config(
         json.loads((ROOT / "investigator.json").read_text())
@@ -309,9 +288,37 @@ def install_units(was_running: bool) -> None:
     (OPS / "chat-runbook.md").write_text(instructions)
     (OPS / "chat-runbook.md").chmod(0o644)
 
-    for path in (RELEASE / "investigator/runtime").glob("hermes-lab*"):
-        if path.suffix in (".service", ".timer", ".target"):
-            shutil.copy2(path, Path("/etc/systemd/system") / path.name)
+    run(
+        "/usr/bin/python3.14",
+        "-m",
+        "investigator.runtime.install_executor",
+        "--source",
+        str(RELEASE),
+        "--config",
+        str(ROOT / "investigator.json"),
+        "--release-id",
+        RELEASE.name,
+        cwd=RELEASE,
+    )
+
+
+def remove_agent_units() -> None:
+    """Leave saved Hermes state in place, but nothing that can start it."""
+    installed = [name for name in AGENT_UNITS if (UNITS / name).exists()]
+
+    if installed:
+        run("systemctl", "disable", *installed)
+
+    for name in installed:
+        (UNITS / name).unlink()
+
+
+def install_units(was_running: bool, *, hermes: bool) -> None:
+    if not hermes:
+        remove_agent_units()
+
+    for name in (*MONITOR_UNITS, *(AGENT_UNITS if hermes else ())):
+        shutil.copy2(RELEASE / "investigator/runtime" / name, UNITS / name)
 
     Path("/usr/local/bin/labctl").write_text(
         "#!/bin/sh\n"
@@ -325,7 +332,10 @@ def install_units(was_running: bool) -> None:
 
     if was_running:
         (OPS / "enabled").touch(mode=0o600)
-        run("systemctl", "enable", "--now", "hermes-lab.target")
+        run("systemctl", "enable", "--now", MONITOR_TARGET)
+
+        if hermes:
+            run("systemctl", "enable", "--now", AGENT_TARGET)
 
 
 def prepare_collector() -> None:
@@ -347,13 +357,11 @@ def prepare_collector() -> None:
     run(
         str(environment / "bin/python"),
         "-m",
-        "investigator.runtime.configure_observations",
+        "monitor.configure",
         "--approved",
         str(ROOT / "investigator.json"),
         "--root",
         str(ROOT),
-        "--templates",
-        str(RELEASE / "investigator/runtime"),
         "--destination",
         "/etc/hermes-lab",
         cwd=RELEASE,
@@ -389,34 +397,38 @@ def activate() -> None:
         ).returncode
         was_running = poller_status == 0
 
-    prepare_directories()
+    hermes = selects_hermes(
+        json.loads((ROOT / "investigator.json").read_text())
+    )
+
+    directory(OPS)
+    prepare_monitor_state()
     prepare_collector()
 
-    image, tools_id = build_tools_image()
+    # Complete builds before stopping the currently running deployment.
+    images = {}
 
-    prepare_networks()
+    if hermes:
+        prepare_agent_directories()
+        image, tools_id = build_tools_image()
+        images = {"hermes_image": image, "tools_image": tools_id}
+        prepare_networks()
+
     stop_services()
 
     old_runtime, offline = save_checkpoint(first)
 
-    activate_release(old_runtime, offline, image, tools_id)
-    run(
-        "/usr/bin/python3.14",
-        "-m",
-        "investigator.runtime.install_executor",
-        "--source",
-        str(RELEASE),
-        "--config",
-        str(ROOT / "investigator.json"),
-        "--release-id",
-        RELEASE.name,
-        cwd=RELEASE,
-    )
-    install_units(was_running)
+    activate_release(old_runtime, offline, images)
+
+    if hermes:
+        install_agent()
+
+    install_units(was_running, hermes=hermes)
 
     LOGGER.info(
-        "Release activated; authentication and results preserved. "
-        "Use sudo labctl status."
+        "Release activated with Hermes %s; saved state preserved. "
+        "Use sudo labctl status.",
+        "enabled" if hermes else "disabled",
     )
 
 
@@ -425,10 +437,15 @@ def main() -> None:
 
     if os.geteuid() != 0:
         raise SystemExit("Run installer with sudo")
-    if not (ROOT / "findings").exists():
-        directory(ROOT / "findings", 1000)
 
-    with investigation_lock() as acquired:
+    # Without saved findings there is no investigation to interrupt.
+    guard = (
+        investigation_lock()
+        if LOCK_PATH.parent.exists()
+        else nullcontext(True)
+    )
+
+    with guard as acquired:
         if not acquired:
             raise SessionUnavailable(
                 "Finish the active investigation before deploying"

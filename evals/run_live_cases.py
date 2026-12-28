@@ -7,7 +7,9 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from investigator.cli_output import write_json
+from monitor import pool
+from monitor import state as monitor_state
+from observations.console import write_json
 
 from .assessment import assess_finding
 
@@ -33,13 +35,26 @@ def read_incident(findings: Path, run_id: str) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
+def run_command(command: list[str], code: Path, timeout: int) -> None:
+    result = subprocess.run(
+        command,
+        cwd=code,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+    if result.returncode:
+        raise RuntimeError(f"{command[2]} failed; inspect host status")
+
+
 def run_case(
     case: dict[str, Any],
     *,
     config: Path,
     collection_plan: Path,
     log_rules: Path,
-    observation_store: Path,
+    state: Path,
     findings: Path,
     code: Path,
     collector_python: Path = COLLECTOR_PYTHON,
@@ -53,77 +68,49 @@ def run_case(
             "This case already consumed an attempt; use fresh fixtures"
         )
 
+    collect = [
+        str(collector_python),
+        "-m",
+        "collector.poll",
+        "--config",
+        str(config),
+        "--plan",
+        str(collection_plan),
+        "--state",
+        str(state),
+    ]
+    detect = [
+        str(collector_python),
+        "-m",
+        "monitor.log_rules.cli",
+        "--definition",
+        str(log_rules),
+        "--plan",
+        str(collection_plan),
+        "--state",
+        str(state),
+    ]
+    # The worker queues new events before it looks for this case.
+    investigate = [
+        str(collector_python),
+        "-m",
+        "investigator.runtime.investigation_worker",
+        "--config",
+        str(config),
+        "--findings",
+        str(findings),
+        "--events",
+        str(state / pool.FILENAME),
+        "--incident",
+        run_id,
+    ]
+
     for _ in range(MAX_POLLS):
         if not row:
-            commands = (
-                [
-                    str(collector_python),
-                    "-m",
-                    "collector.poll",
-                    "--config",
-                    str(config),
-                    "--plan",
-                    str(collection_plan),
-                    "--store",
-                    str(observation_store),
-                    "--findings",
-                    str(findings),
-                ],
-                [
-                    str(collector_python),
-                    "-m",
-                    "investigator.consumers.log_rules.cli",
-                    "--definition",
-                    str(log_rules),
-                    "--plan",
-                    str(collection_plan),
-                    "--store",
-                    str(observation_store),
-                    "--findings",
-                    str(findings),
-                ],
-            )
-
-            for command in commands:
-                result = subprocess.run(
-                    command,
-                    cwd=code,
-                    capture_output=True,
-                    text=True,
-                    timeout=90,
-                )
-
-                if result.returncode:
-                    raise RuntimeError(
-                        "Collection or consumption failed; inspect host status"
-                    )
-
-            row = read_incident(findings, run_id)
-
-        if row and not row["attempts"]:
-            result = subprocess.run(
-                [
-                    str(collector_python),
-                    "-m",
-                    "investigator.runtime.investigation_worker",
-                    "--config",
-                    str(config),
-                    "--findings",
-                    str(findings),
-                    "--incident",
-                    run_id,
-                ],
-                cwd=code,
-                capture_output=True,
-                text=True,
-                timeout=330,
-            )
-
-            if result.returncode:
-                raise RuntimeError(
-                    "Investigation command failed; inspect its host status"
-                )
-
+            run_command(collect, code, 90)
+            run_command(detect, code, 90)
+        if not row or not row["attempts"]:
+            run_command(investigate, code, 330)
             row = read_incident(findings, run_id)
 
         if row and row["attempts"] and row["status"] != "running":
@@ -172,9 +159,9 @@ def main() -> None:
         default=Path("/etc/hermes-lab/log-rules.json"),
     )
     parser.add_argument(
-        "--store",
+        "--state",
         type=Path,
-        default=Path("/var/lib/hermes-lab-observations/observations.sqlite3"),
+        default=monitor_state.DIRECTORY,
     )
     parser.add_argument(
         "--collector-python", type=Path, default=COLLECTOR_PYTHON
@@ -198,7 +185,7 @@ def main() -> None:
             config=args.config,
             collection_plan=args.plan,
             log_rules=args.log_rules,
-            observation_store=args.store,
+            state=args.state,
             findings=args.findings,
             code=args.code,
             collector_python=args.collector_python,

@@ -1,23 +1,28 @@
-"""Verify the live runner's collector boundary and single-attempt behavior."""
-
 import io
 import json
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import closing, redirect_stdout
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from collector.definition import plan, resolve_sources
+from collector.registered import CONNECTORS
 from evals import run_live_cases as runner
-from investigator.collector.configure import write_definition
-from investigator.collector.ledger import claim, connect, finish
+from incidents.database import connect
+from incidents.queue import claim, finish
 from investigator.runtime.deploy import PROJECT_ROOT
+from monitor import pool
+from observations.files import install_bytes
+from observations.subscriptions import manifest
+from observations.yaml import dump_yaml
 
-from .test_collector import RUN, event, finding, ingest
+from .test_collector import RUN, detected, event, finding, ingest
 from .test_executor import CONFIG
 from .test_observation_rules import definition
 
@@ -32,7 +37,33 @@ class EvaluationRunnerTests(unittest.TestCase):
         self.config = self.root / "executor.json"
         self.config.write_text(json.dumps(CONFIG))
         self.observations = self.root / "operator-rules.yaml"
-        write_definition(definition(), self.observations)
+        value = definition()
+        install_bytes(self.observations, dump_yaml(value))
+        self.rule_definition = self.root / "rules.json"
+        self.rule_definition.write_text(json.dumps(value))
+        self.collection_plan = self.root / "collection.json"
+        self.collection_plan.write_text(
+            json.dumps(
+                plan(
+                    resolve_sources(
+                        {
+                            "version": 2,
+                            "sources": {
+                                "processor_logs": {
+                                    "connector": "cloudwatch_logs",
+                                    "region": CONFIG["region"],
+                                    "location": CONFIG["log_group"],
+                                }
+                            },
+                        },
+                        CONNECTORS.configure(CONFIG),
+                    ),
+                    (manifest(value),),
+                )
+            )
+        )
+        self.state = self.root / "state"
+        self.state.mkdir()
         self.case = {"case": "malformed", "run_id": RUN}
         self.database = self.findings / "incidents.sqlite3"
 
@@ -40,14 +71,18 @@ class EvaluationRunnerTests(unittest.TestCase):
             ingest(ledger, [event()], 10000)
 
         self.report = finding()
-        self.report["evidence"][0].update(sha256="a" * 64, session_id="test-session")
+        self.report["evidence"][0].update(
+            sha256="a" * 64, session_id="test-session"
+        )
         self.report["evidence_warnings"] = []
 
     def run_case(self) -> dict[str, Any]:
         return runner.run_case(
             self.case,
             config=self.config,
-            observations=self.observations,
+            collection_plan=self.collection_plan,
+            log_rules=self.rule_definition,
+            state=self.state,
             findings=self.findings,
             code=PROJECT_ROOT,
             collector_python=Path(sys.executable),
@@ -55,20 +90,26 @@ class EvaluationRunnerTests(unittest.TestCase):
 
     def start_attempt(self) -> None:
         with closing(connect(self.database)) as ledger:
-            self.assertIsNotNone(claim(ledger, 10000, incident_id=RUN))
+            row = claim(ledger, 10000, incident_id=RUN)
+            assert row is not None
+            self.claim_token = row["claim_token"]
 
     def finish_attempt(self, error: str | None = None) -> None:
         with closing(connect(self.database)) as ledger:
             finish(
                 ledger,
                 RUN,
+                claim_token=self.claim_token,
                 finding=self.report if error is None else None,
                 error=error,
                 now=10000,
             )
 
-    def test_launch_validates_against_the_actual_collector_cli(self) -> None:
+    def test_launch_validates_independent_clis(self) -> None:
         execute = subprocess.run
+        with closing(connect(self.database)) as ledger:
+            with ledger:
+                ledger.execute("DELETE FROM incidents")
 
         def collect(
             command: list[str],
@@ -78,17 +119,50 @@ class EvaluationRunnerTests(unittest.TestCase):
             text: bool,
             timeout: int,
         ) -> subprocess.CompletedProcess[str]:
-            result = execute(
-                [*command, "--validate-only"],
-                cwd=cwd,
-                capture_output=capture_output,
-                text=text,
-                timeout=min(timeout, 20),
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("patterns are valid", result.stdout)
-            self.start_attempt()
-            self.finish_attempt()
+            if command[2] == "collector.poll":
+                result = execute(
+                    [*command, "--validate-only"],
+                    cwd=cwd,
+                    capture_output=capture_output,
+                    text=text,
+                    timeout=min(timeout, 20),
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Collection plan is valid", result.stderr)
+            elif command[2] == "monitor.log_rules.cli":
+                result = execute(
+                    [*command, "--validate-only"],
+                    cwd=cwd,
+                    capture_output=capture_output,
+                    text=text,
+                    timeout=min(timeout, 20),
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                path = self.state / pool.FILENAME
+                with closing(pool.connect(path)) as events, events:
+                    pool.emit(events, [detected(event(), int(time.time()))])
+            else:
+                self.assertEqual(
+                    command[2], "investigator.runtime.investigation_worker"
+                )
+                script = (
+                    "from unittest.mock import patch\n"
+                    "from investigator.runtime import "
+                    "investigation_worker as worker\n"
+                    "with patch.object(worker, 'investigate_next'):\n"
+                    "    worker.main()\n"
+                )
+                result = execute(
+                    [command[0], "-c", script, *command[3:]],
+                    cwd=cwd,
+                    capture_output=capture_output,
+                    text=text,
+                    timeout=min(timeout, 20),
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.start_attempt()
+                self.finish_attempt()
+            self.assertEqual(result.stdout, "")
             return result
 
         with patch.object(runner.subprocess, "run", side_effect=collect):
@@ -107,7 +181,9 @@ class EvaluationRunnerTests(unittest.TestCase):
             nonlocal elapsed
             elapsed += seconds
 
-        def collect(*_args: Any, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        def collect(
+            *_args: Any, **_kwargs: Any
+        ) -> subprocess.CompletedProcess[str]:
             if elapsed >= 120:
                 self.start_attempt()
                 self.finish_attempt()
@@ -125,7 +201,9 @@ class EvaluationRunnerTests(unittest.TestCase):
         self.assertGreaterEqual(elapsed, 120)
 
     def test_in_progress_attempt_finishes_before_scoring(self) -> None:
-        def collect(*_args: Any, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        def collect(
+            *_args: Any, **_kwargs: Any
+        ) -> subprocess.CompletedProcess[str]:
             self.start_attempt()
             return subprocess.CompletedProcess([], 0)
 
@@ -148,12 +226,16 @@ class EvaluationRunnerTests(unittest.TestCase):
         self.assertEqual(sleep.call_count, 1)
 
     def test_failed_attempt_is_returned_without_retrying(self) -> None:
-        def collect(*_args: Any, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        def collect(
+            *_args: Any, **_kwargs: Any
+        ) -> subprocess.CompletedProcess[str]:
             self.start_attempt()
             self.finish_attempt(error="ValueError")
             return subprocess.CompletedProcess([], 0)
 
-        with patch.object(runner.subprocess, "run", side_effect=collect) as run:
+        with patch.object(
+            runner.subprocess, "run", side_effect=collect
+        ) as run:
             result = self.run_case()
 
         self.assertEqual(result["status"], "pending")
@@ -214,11 +296,15 @@ class EvaluationRunnerTests(unittest.TestCase):
         run.assert_called_once_with(
             self.case,
             config=Path("/etc/hermes-lab/executor.json"),
-            observations=Path("/srv/hermes-lab/observations.yaml"),
+            collection_plan=Path("/etc/hermes-lab/collection.json"),
+            log_rules=Path("/etc/hermes-lab/log-rules.json"),
+            state=Path("/var/lib/hermes-lab-observations"),
             findings=Path("/srv/hermes-lab/findings"),
             code=Path("/srv/hermes-lab/code"),
             collector_python=runner.COLLECTOR_PYTHON,
         )
         output = self.root / "results.json"
-        self.assertEqual(json.loads(output.read_text()), {"cases": [completed]})
+        self.assertEqual(
+            json.loads(output.read_text()), {"cases": [completed]}
+        )
         self.assertEqual(output.stat().st_mode & 0o777, 0o600)

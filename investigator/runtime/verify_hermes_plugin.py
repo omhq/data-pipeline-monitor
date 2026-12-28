@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from investigator.cli_output import write_json
+from observations.console import write_json
 from tool_boundary.wire import call
 
 ROOT = Path("/opt/hermes-lab-plugins")

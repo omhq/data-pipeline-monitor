@@ -9,8 +9,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from incidents.database import validate_schema
-from investigator.logging_config import configure_logging
 from investigator.runtime.findings import TEXT_FIELDS
+from observations.console import configure_logging
 
 from . import notification_store as store
 from .locking import investigation_lock

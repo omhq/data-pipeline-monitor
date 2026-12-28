@@ -1,17 +1,18 @@
 [Unit]
 Description=Evaluate configured pipeline delivery expectations
-Requires=hermes-lab-executor.service
-After=hermes-lab-executor.service
+Wants=network-online.target
+After=network-online.target hermes-lab-poller.service
 PartOf=hermes-lab.target
 ConditionPathExists=/srv/hermes-lab/ops/enabled
 
 [Service]
 Type=oneshot
 User=ec2-user
-Group=ec2-user
+Group=hermes-lab-executor
+SupplementaryGroups=1000
+UMask=0027
 WorkingDirectory=/srv/hermes-lab/code
-ExecStart=/usr/bin/python3.14 -m investigator.capabilities.pipeline_health.scheduler --config /etc/hermes-lab/executor.json --findings /srv/hermes-lab/findings
-TimeoutStartSec=50
-NoNewPrivileges=yes
-PrivateTmp=yes
-UMask=0077
+ExecStart=/srv/hermes-lab/collector-venv-py314/bin/python -m monitor.pipeline_health.cli --config /etc/hermes-lab/runtime.json --definition /etc/hermes-lab/pipeline-health.json --plan /etc/hermes-lab/collection.json --state /var/lib/hermes-lab-observations
+TimeoutStartSec=90
+NoNewPrivileges=true
+PrivateTmp=true

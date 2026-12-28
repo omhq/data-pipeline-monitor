@@ -1,13 +1,22 @@
 # Hermes Data Reliability
 
-![Hermes overview: pipeline signals, independent investigation, findings, chat, and configured actions](docs/assets/hermes-architecture.svg)
+Describe a healthy data pipeline in YAML and get an event when reality differs.
+A monitoring engine collects existing logs, applies your match rules, and checks
+scheduled deliveries. Every result becomes a good, warning, or bad event in one
+event pool. No pipeline changes are needed.
 
-Reproduce failed data loads in AWS and investigate them with Hermes Agent.
-You configure log sources, match rules, and delivery expectations in YAML.
-One collector saves shared evidence. Independent consumers apply log rules
-and scheduled expectations, then save incidents for Hermes to investigate.
-Hermes follows the evidence with scoped read-only tools, explains what it can
-establish, and proposes a next step for you to review.
+Hermes Agent is optional. When you enable it, it reads warning and bad events
+from the pool, investigates with scoped read-only tools, and proposes a next step
+for you to review. Monitoring works the same with Hermes on or off.
+
+```mermaid
+flowchart LR
+    yaml["Your YAML<br/>sources, rules, expectations"] --> engine
+    aws["CloudWatch Logs<br/>CloudTrail, S3"] --> engine["Monitoring engine"]
+    engine --> pool[("Event pool<br/>good, warning, bad")]
+    pool --> events["labctl events"]
+    pool -.->|"when enabled"| hermes["Hermes Agent<br/>investigations, chat, reports"]
+```
 
 ## Quick start
 
@@ -22,9 +31,19 @@ make up
 ```
 
 `make up` stays in the foreground and streams startup and service logs. After
-startup completes, run `make login` and `make chat` in another terminal from
-the repository root. Press Ctrl+C in the first terminal to stop the local
-runtime host and its nested containers.
+startup completes, open another terminal in the repository root to check the
+services and list events:
+
+```bash
+make status
+make events
+```
+
+Press Ctrl+C in the first terminal to stop the local runtime host.
+
+To add investigations and chat, set `hermes_enabled: true` in
+`.local/runtime.yaml`, repeat the two commands above, then run `make login` and
+`make chat`.
 
 The container runs the same installer and services as EC2. It reads your
 approved AWS resources using your selected profile; Terraform is optional.
@@ -37,16 +56,16 @@ and connect from your local machine. Then run **on the runtime host**:
 ```bash
 sudo labctl start
 sudo labctl status
-sudo labctl chat
+sudo labctl events
 ```
 
-Use `sudo labctl pause` to pause the investigator. Synthetic data generation
+Use `sudo labctl pause` to pause monitoring and any investigations. Synthetic data generation
 has a [separate control](docs/OPERATIONS.md#pause-or-resume-synthetic-data-generation).
 
 ## Guides
 
-- [Architecture](docs/ARCHITECTURE.md) — component responsibilities, data flow, investigation limits, and reporting.
-- [Observation configuration](docs/OBSERVATION_CONFIG.md) — log sources, match rules, and prompts.
+- [Architecture](docs/ARCHITECTURE.md) — component responsibilities, events, data flow, and the optional agent.
+- [Observation configuration](docs/OBSERVATION_CONFIG.md) — log sources, match rules, delivery expectations, and events.
 - [AWS access and tools](docs/ACCESS.md) — authorization and evidence boundaries.
 - [Recovery](docs/RECOVERY.md) — backups, restore, and runtime image changes.
 - [Evaluations](docs/EVALUATION.md) — reproducible scenarios and verification.

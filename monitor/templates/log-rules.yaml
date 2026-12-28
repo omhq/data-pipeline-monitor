@@ -1,0 +1,26 @@
+version: 1
+consumer:
+  id: log_rules
+  enabled: true
+  subscriptions:
+    processor_logs:
+      poll_interval: 2m
+      initial_lookback: 24h
+      overlap: 5m
+# Optional context for an investigator; matching does not use it.
+investigation:
+  objective: 'A producer uploads JSON arrays to S3 and S3 notifies an SQS-driven processor.
+    Each record must have a numeric amount. Successful output includes amount_doubled
+    equal to twice that value. Delivery may repeat: a run ID identifies the file and
+    attempt IDs distinguish executions. Explain the matched failure using existing
+    logs and authorized input, output, or attempt evidence. Assess whether later evidence
+    establishes recovery and state what remains unknown. A failed read or missing
+    output alone does not establish an infrastructure outage.'
+rules:
+  processor_failed:
+    source: processor_logs
+    severity: error
+    match:
+      all:
+      - regex: '"pipeline"\s*:\s*"synthetic-loader"'
+      - regex: '"status"\s*:\s*"failed"'

@@ -9,9 +9,15 @@ import tarfile
 from io import BytesIO
 from pathlib import Path
 
-from investigator.logging_config import configure_logging
+from observations.console import configure_logging
 
 from .deploy import build_archive, validate_tool_configuration
+from .services import (
+    AGENT_SERVICES,
+    AGENT_TIMERS,
+    MONITOR_TIMERS,
+    hermes_enabled,
+)
 
 ROOT = Path("/srv/hermes-lab")
 SOURCE = Path("/opt/hermes-lab-source")
@@ -33,21 +39,16 @@ def install_credentials() -> None:
 
 
 def check_services() -> bool:
-    units = ["hermes-local-host.service", "docker.service"]
+    units = ["hermes-local-host.service"]
+    hermes = hermes_enabled()
 
+    if hermes:
+        units.append("docker.service")
     if (ROOT / "ops/enabled").exists():
-        units.extend(
-            [
-                "hermes-lab-executor.service",
-                "hermes-lab-tools.service",
-                "hermes-lab-runtime.service",
-                "hermes-lab-poller.timer",
-                "hermes-lab-log-rules.timer",
-                "hermes-lab-investigation.timer",
-                "hermes-lab-pipeline-health.timer",
-                "hermes-lab-notifications.timer",
-            ]
-        )
+        units.extend(MONITOR_TIMERS)
+
+        if hermes:
+            units.extend((*AGENT_SERVICES, *AGENT_TIMERS))
 
     result = subprocess.run(
         ["systemctl", "show", "--property=ActiveState", "--value", *units],
@@ -93,10 +94,6 @@ def install() -> None:
 
     if not environment.exists():
         environment.symlink_to("/opt/hermes-lab-collector")
-
-    findings = ROOT / "findings"
-    findings.mkdir(exist_ok=True, mode=0o700)
-    os.chown(findings, 1000, 1000)
 
     subprocess.run(
         [sys.executable, "-m", "investigator.runtime.install"],

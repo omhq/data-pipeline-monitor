@@ -11,10 +11,8 @@ User=ec2-user
 Group=hermes-lab-executor
 SupplementaryGroups=1000
 UMask=0027
-Environment=AWS_DEFAULT_REGION=us-east-1
 WorkingDirectory=/srv/hermes-lab/code
-ExecStart=/srv/hermes-lab/collector-venv-py314/bin/python -m collector.poll --config /etc/hermes-lab/executor.json --plan /etc/hermes-lab/collection.json --store /var/lib/hermes-lab-observations/observations.sqlite3 --findings /srv/hermes-lab/findings
+ExecStart=/srv/hermes-lab/collector-venv-py314/bin/python -m collector.poll --config /etc/hermes-lab/runtime.json --plan /etc/hermes-lab/collection.json --state /var/lib/hermes-lab-observations
 TimeoutStartSec=90
 NoNewPrivileges=true
 PrivateTmp=true
-

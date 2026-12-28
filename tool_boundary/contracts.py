@@ -4,7 +4,7 @@ from .models import ApprovedAction
 from .process import Deadline
 
 if TYPE_CHECKING:
-    from .executor import Executor, Session
+    from .executor import Session
     from .models import ResourceContext
     from .registry import ConfiguredTools
     from .resource_policy import ResourcePolicy
@@ -58,7 +58,3 @@ class ToolExtension(Protocol):
     ) -> dict[str, Any]: ...
 
     def references(self, data: dict[str, Any]) -> list[dict[str, str]]: ...
-
-    def control(
-        self, executor: Executor, request: dict[str, Any]
-    ) -> dict[str, Any] | None: ...

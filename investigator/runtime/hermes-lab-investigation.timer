@@ -1,6 +1,6 @@
 [Unit]
 Description=Resume pending investigations independently of collection
-PartOf=hermes-lab.target
+PartOf=hermes-lab-agent.target
 
 [Timer]
 OnBootSec=30
@@ -9,4 +9,4 @@ AccuracySec=1
 Unit=hermes-lab-investigation.service
 
 [Install]
-WantedBy=hermes-lab.target
+WantedBy=hermes-lab-agent.target

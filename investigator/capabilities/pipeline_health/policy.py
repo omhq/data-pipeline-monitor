@@ -1,19 +1,19 @@
 from typing import TYPE_CHECKING, Any, Callable
 
+from monitor.pipeline_health.definition import Expectation, Pipeline
+from monitor.pipeline_health.schedules import Occurrence
+from observations.configuration import InvalidConfiguration
 from tool_boundary.models import PolicyDenied, PolicyLimits, ResourceContext
 from tool_boundary.resource_policy import ResourcePolicy
 from tool_boundary.validation import fields, integer, require, wall_time_ms
 
-from .adapters import ADAPTERS
-from .definition import Expectation, InvalidDefinition, Pipeline
-from .schedules import Occurrence
+from . import supporting_reads
 
 if TYPE_CHECKING:
+    from monitor.pipeline_health.evaluator import DeliveryChecks
+    from monitor.pipeline_health.evidence import Target
     from tool_boundary.models import ApprovedAction
     from tool_boundary.registry import ConfiguredTools
-
-    from .evaluator import Capability
-    from .observations import Target
 
 TOOLS = frozenset(
     {
@@ -30,7 +30,7 @@ class HealthPolicy(ResourcePolicy):
     def __init__(
         self,
         context: ResourceContext,
-        capability: Capability,
+        checks: DeliveryChecks,
         clock: Callable[[], int] = wall_time_ms,
         selected: tuple[str, str, str] | None = None,
         incident_id: str = "",
@@ -41,7 +41,7 @@ class HealthPolicy(ResourcePolicy):
         else:
             self._initialize(context, PolicyLimits(), clock)
 
-        self.capability = capability
+        self.checks = checks
         self.selected = selected
         self.incident_id = incident_id
 
@@ -51,16 +51,15 @@ class HealthPolicy(ResourcePolicy):
     ) -> tuple[Pipeline, Expectation, Occurrence]:
         pipeline_id = arguments["pipeline_id"]
         require(
-            type(pipeline_id) is str
-            and pipeline_id in self.capability.pipelines,
+            type(pipeline_id) is str and pipeline_id in self.checks.pipelines,
             "pipeline_not_allowed",
         )
-        pipeline = self.capability.pipelines[pipeline_id]
+        pipeline = self.checks.pipelines[pipeline_id]
 
         try:
             expectation = pipeline.expectation(arguments["expectation_id"])
             occurrence = pipeline.occurrence(arguments["occurrence"])
-        except InvalidDefinition:
+        except InvalidConfiguration:
             raise PolicyDenied("invalid_delivery") from None
 
         if self.selected is not None:
@@ -80,7 +79,7 @@ class HealthPolicy(ResourcePolicy):
         return pipeline, expectation, occurrence
 
     def _authorize(self, request: object) -> ApprovedAction:
-        require(self.capability.consumer.enabled, "consumer_disabled")
+        require(self.checks.consumer.enabled, "consumer_disabled")
         request = fields(request, {"tool", "arguments"}, set())
         tool = request["tool"]
 
@@ -100,14 +99,12 @@ class HealthPolicy(ResourcePolicy):
                         "occurrence": self.selected[2],
                     }
                 )
-                targets = self.capability.targets(
+                targets = self.checks.targets(
                     pipeline, expectation, occurrence
                 )
                 require(
                     any(
-                        ADAPTERS[target.adapter].permits_read(
-                            target, tool, arguments
-                        )
+                        supporting_reads.permits(target, tool, arguments)
                         for target in targets
                     ),
                     "resource_not_allowed",
@@ -117,10 +114,8 @@ class HealthPolicy(ResourcePolicy):
 
             if scoped:
                 for target in targets:
-                    adapter = ADAPTERS[target.adapter]
-
-                    if adapter.permits_read(target, tool, arguments):
-                        return adapter.constrain_read(target, action)
+                    if supporting_reads.permits(target, tool, arguments):
+                        return supporting_reads.constrain(target, action)
 
             return action
 
@@ -150,7 +145,7 @@ class HealthPolicy(ResourcePolicy):
                 pipeline_id = arguments["pipeline_id"]
                 require(
                     type(pipeline_id) is str
-                    and pipeline_id in self.capability.pipelines,
+                    and pipeline_id in self.checks.pipelines,
                     "pipeline_not_allowed",
                 )
                 require(
@@ -165,7 +160,7 @@ class HealthPolicy(ResourcePolicy):
                 "Expectation": expectation.name,
                 "Occurrence": occurrence.identifier,
                 "Revision": pipeline.revision,
-                "SourceScope": self.capability.target(
+                "SourceScope": self.checks.target(
                     pipeline, expectation, occurrence
                 ).scope,
             }

@@ -9,7 +9,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from investigator.cli_output import write_json
+from observations.console import write_json
 
 from .iam_policy_checks import require, verify_policy
 

@@ -7,7 +7,11 @@ collection_log_groups: []
 sqs_queue_arns: []
 lambda_function_arns: []
 lambda_event_source_mappings: {}
+cloudtrail_resource_names: []
 health_resources: {}
+
+# Monitoring runs on its own. Set true to add optional Hermes investigations.
+hermes_enabled: false
 
 # Credentials come from the explicit AWS_PROFILE passed to make configure.
 # Leave empty to use that profile directly, including its own SSO/role settings.
@@ -18,4 +22,4 @@ authentication: {}
 
 notifications:
   enabled: false
-# Set enabled: true and an approved topic_arn to deliver reports through SNS.
+# Set enabled: true and an approved topic_arn to deliver Hermes reports through SNS.

@@ -2,14 +2,14 @@ import json
 from pathlib import Path
 from typing import Any
 
-from incidents.specification import validate_investigation
 from investigator.runtime.evidence import SessionEvidenceVerifier
 from investigator.runtime.findings import FindingParser
 from investigator.runtime.launch import run_once, stop_on_disconnect
 from investigator.runtime.sessions import INCIDENT_SOCKET, InvestigationSession
+from monitor.pipeline_health.presentation import describe_observation
 from tool_boundary.catalog import ToolPackages
 
-from .presentation import describe_observation
+DEFAULT_OBJECTIVE = "Explain the unmet delivery expectation."
 
 
 def investigate(row: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
@@ -18,14 +18,12 @@ def investigate(row: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
 
     if (
         event["account_id"] != config["account_id"]
-        or row["id"] != event["incident_id"]
+        or row["id"] != result["check_id"]
     ):
         raise ValueError("Pipeline-health source is no longer authorized")
 
     packages = ToolPackages.from_executor_config(config)
-    settings = validate_investigation(
-        row["definition"]["investigation"], defaults=True
-    )
+    settings = row["definition"]["investigation"]
     specification = {
         "pipeline_id": result["pipeline_id"],
         "expectation_id": result["expectation_id"],
@@ -43,12 +41,12 @@ def investigate(row: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
             / "skills/investigate_pipeline_health/SKILL.md"
         ).read_text()
         + "\nPipeline investigation instructions:\n"
-        + settings["instructions"]
+        + settings.get("instructions", "None supplied.")
         + "\nConfigured investigation:\n"
         + json.dumps(
             {
                 "incident_id": row["id"],
-                "objective": settings["objective"],
+                "objective": settings.get("objective", DEFAULT_OBJECTIVE),
                 "scope": specification,
                 "authorized_tools": sorted(
                     packages.tools

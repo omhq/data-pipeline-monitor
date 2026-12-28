@@ -2,7 +2,7 @@
 Description=Isolated Hermes evidence inspection container
 Requires=docker.service
 After=docker.service network-online.target
-PartOf=hermes-lab.target docker.service
+PartOf=hermes-lab-agent.target docker.service
 
 [Service]
 WorkingDirectory=/srv/hermes-lab/code
@@ -13,4 +13,3 @@ ExecStop=-/usr/bin/docker stop -t 10 hermes-lab-tools
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=30
-

@@ -17,8 +17,10 @@ from incidents.queue import (
     finish,
 )
 from incidents.records import matches_for
-from investigator.logging_config import configure_logging
+from investigator import intake
 from investigator.runtime.reports import export
+from monitor import pool, state
+from observations.console import configure_logging
 
 from .investigation import investigate
 from .locking import investigation_lock
@@ -74,6 +76,23 @@ def investigate_next(
         LOGGER.info("Investigation completed and validated.")
 
 
+def receive_events(db: sqlite3.Connection, path: Path, account: str) -> str:
+    """Keep investigating saved incidents when the event pool is unreadable."""
+    try:
+        received = intake.receive(db, path, account, int(time.time()))
+    except (KeyError, OSError, ValueError, sqlite3.Error) as error:
+        LOGGER.warning(
+            "Monitoring events could not be read. error_type=%s",
+            type(error).__name__,
+        )
+        return "failed"
+
+    if received:
+        LOGGER.info("Queued %s monitoring events.", received)
+
+    return "ready"
+
+
 def main() -> None:
     configure_logging()
 
@@ -81,6 +100,11 @@ def main() -> None:
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument(
         "--findings", type=Path, default=Path("/srv/hermes-lab/findings")
+    )
+    parser.add_argument(
+        "--events",
+        type=Path,
+        default=state.DIRECTORY / pool.FILENAME,
     )
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument(
@@ -108,6 +132,10 @@ def main() -> None:
 
         if acquired:
             with closing(connect(args.findings / "incidents.sqlite3")) as db:
+                intake_status = receive_events(
+                    db, args.events, config["account_id"]
+                )
+
                 try:
                     investigate_next(
                         db,
@@ -123,6 +151,7 @@ def main() -> None:
                 export(db, args.findings)
                 status = {
                     "status": "ready",
+                    "event_intake": intake_status,
                     "investigation_budget": budget_status(
                         db, int(time.time())
                     ),

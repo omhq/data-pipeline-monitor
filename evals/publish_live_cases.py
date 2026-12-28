@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from investigator.cli_output import write_json
+from observations.console import write_json
 
 from .live_cases import CASES, make_case
 

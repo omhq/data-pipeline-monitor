@@ -1,5 +1,4 @@
 import argparse
-import fcntl
 import json
 import logging
 import os
@@ -10,11 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from observations import store
-from observations.files import install_bytes
+from observations.console import configure_logging
+from observations.files import exclusive_lock, install_bytes
 from observations.models import Reader
 
 from .audit import CollectionAudit
-from .cli import configure_logging
 from .collection import collect_source
 from .definition import feeds
 from .reader import ConnectorReader
@@ -58,11 +57,8 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--plan", type=Path, required=True)
-    parser.add_argument("--store", type=Path, required=True)
+    parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--validate-only", action="store_true")
-    parser.add_argument(
-        "--findings", type=Path, default=Path("/srv/hermes-lab/findings")
-    )
     args = parser.parse_args()
     connectors = CONNECTORS.configure(json.loads(args.config.read_text()))
     compiled = json.loads(args.plan.read_text())
@@ -75,19 +71,16 @@ def main() -> None:
         return
 
     os.umask(0o027)
-    args.store.parent.mkdir(parents=True, exist_ok=True)
-    args.findings.mkdir(parents=True, exist_ok=True)
+    args.state.mkdir(parents=True, exist_ok=True)
 
-    with (args.findings / ".poll.lock").open("w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+    with exclusive_lock(args.state / ".poll.lock") as acquired:
+        if not acquired:
             return
 
-        with closing(store.connect(args.store)) as database:
+        with closing(store.connect(args.state / store.FILENAME)) as database:
             reader = ConnectorReader(
                 connectors,
-                CollectionAudit(args.findings / "collection-audit.jsonl"),
+                CollectionAudit(args.state / "collection-audit.jsonl"),
             )
             sources = poll(compiled, database, int(time.time()), reader)
 
@@ -100,9 +93,9 @@ def main() -> None:
 
         status = {"completed_at": completed_at, "sources": sources}
         install_bytes(
-            args.findings / "last-poll.json",
+            args.state / "last-poll.json",
             json.dumps(status).encode(),
-            0o600,
+            0o640,
         )
         LOGGER.info("Collector poll completed. %s", json.dumps(status))
 

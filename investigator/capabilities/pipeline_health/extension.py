@@ -2,21 +2,24 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
+from monitor.pipeline_health.collection import with_collection
+from monitor.pipeline_health.definition import parse
+from monitor.pipeline_health.evaluator import DeliveryChecks
+from monitor.pipeline_health.history import History
+from monitor.state import CHECKS_FILENAME
+from observations import store
+from observations.configuration import InvalidConfiguration
 from tool_boundary.catalog import ToolPackages
 from tool_boundary.models import PolicyDenied, ResourceContext
 from tool_boundary.providers.aws_identity import AwsIdentity
 from tool_boundary.validation import fields, integer, require
 
-from . import dispatch, monitor, scopes
-from .collection import with_collection
-from .definition import InvalidDefinition, parse
-from .evaluator import Capability
-from .history import History
+from . import dispatch, scopes
 from .policy import HealthPolicy
 
 if TYPE_CHECKING:
     from tool_boundary.contracts import ReadBackend
-    from tool_boundary.executor import Executor, Session
+    from tool_boundary.executor import Session
     from tool_boundary.models import ApprovedAction
     from tool_boundary.process import Deadline
     from tool_boundary.registry import ConfiguredTools
@@ -30,13 +33,21 @@ class Extension:
     def validate_scope(self, scope: Scope) -> None:
         AwsIdentity.validate_scope(scope.context, self.config)
 
-    def __init__(self, config: dict[str, Any], capability: Capability) -> None:
+    def __init__(
+        self,
+        config: dict[str, Any],
+        checks: DeliveryChecks,
+        history: History,
+        observation_store: Path | None = None,
+    ) -> None:
         self.config = config
-        self.capability = capability
+        self.checks = checks
+        self.history = history
+        self.observation_store = observation_store
         self.enabled = (
             "hermes-pipeline-health"
             in ToolPackages.from_executor_config(config).enabled
-            and capability.consumer.enabled
+            and checks.consumer.enabled
         )
 
     def accepts_context(self, request: object) -> bool:
@@ -59,10 +70,10 @@ class Extension:
         require(self.enabled, "tool_disabled")
         name = request["pipeline_id"]
         require(
-            type(name) is str and name in self.capability.pipelines,
+            type(name) is str and name in self.checks.pipelines,
             "pipeline_not_allowed",
         )
-        pipeline = self.capability.pipelines[name]
+        pipeline = self.checks.pipelines[name]
         require(
             request["revision"] == pipeline.revision,
             "pipeline_definition_changed",
@@ -71,10 +82,10 @@ class Extension:
         try:
             expectation = pipeline.expectation(request["expectation_id"])
             occurrence = pipeline.occurrence(request["occurrence"])
-        except InvalidDefinition:
+        except InvalidConfiguration:
             raise PolicyDenied("invalid_delivery") from None
 
-        targets = self.capability.targets(pipeline, expectation, occurrence)
+        targets = self.checks.targets(pipeline, expectation, occurrence)
         require(
             request["source_scope"] == targets[0].scope, "source_scope_changed"
         )
@@ -90,10 +101,10 @@ class Extension:
         )
         policy = HealthPolicy(
             context,
-            self.capability,
+            self.checks,
             clock,
             (name, expectation.name, occurrence.identifier),
-            self.capability.identifier(pipeline, expectation, occurrence),
+            self.checks.identifier(pipeline, expectation, occurrence),
         )
         return policy, context, ttl
 
@@ -105,7 +116,7 @@ class Extension:
     ) -> ResourcePolicy:
         return HealthPolicy(
             context,
-            self.capability,
+            self.checks,
             clock,
             providers=providers,
         )
@@ -119,34 +130,28 @@ class Extension:
         now: int,
     ) -> dict[str, Any]:
         return dispatch.execute(
-            self.capability, session, action, backend, deadline, now
+            self.checks,
+            self.history,
+            self.observation_store,
+            session,
+            action,
+            backend,
+            deadline,
+            now,
         )
 
     def references(self, data: dict[str, Any]) -> list[dict[str, str]]:
         return dispatch.references(data)
 
-    def control(
-        self, executor: Executor, request: dict[str, Any]
-    ) -> dict[str, Any] | None:
-        if request.get("operation") == "poll_pipeline_health":
-            fields(request, {"operation"}, set())
-            return monitor.poll(executor, self.capability)
-        if request.get("operation") == "acknowledge_pipeline_health":
-            return monitor.acknowledge(self.capability, request)
 
-        return None
-
-
-def load(config: dict[str, Any], state: Path, source: Path) -> Extension:
+def load(config: dict[str, Any], source: Path) -> Extension:
     definition = parse(json.loads(source.read_bytes()))
     plan = json.loads(Path(config["collection_plan"]).read_bytes())
+    state = Path(config["monitor_state"])
     config = with_collection(config, definition, plan)
     return Extension(
         config,
-        Capability(
-            definition,
-            History(state / "pipeline-health.sqlite3"),
-            config,
-            Path(config["observation_store"]),
-        ),
+        DeliveryChecks(definition, config),
+        History(state / CHECKS_FILENAME, readonly=True),
+        state / store.FILENAME,
     )

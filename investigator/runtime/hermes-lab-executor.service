@@ -2,7 +2,7 @@
 Description=Hermes Lab trusted AWS read executor
 After=network-online.target
 Wants=network-online.target
-PartOf=hermes-lab.target
+PartOf=hermes-lab-agent.target
 ConditionPathExists=/srv/hermes-lab/ops/enabled
 
 [Service]
@@ -11,7 +11,7 @@ User=hermes-lab-executor
 Group=hermes-lab-executor
 SupplementaryGroups=10000 1000
 WorkingDirectory=/opt/hermes-lab-executor/code
-ExecStart=/usr/bin/python3.14 -m investigator.capabilities.pipeline_health.server --config /etc/hermes-lab/executor.json --socket-dir /run/hermes-lab-executor --state-dir /var/lib/hermes-lab-executor --capability-config /etc/hermes-lab/pipeline-health.json --collection-plan /etc/hermes-lab/collection.json --observation-store /var/lib/hermes-lab-observations/observations.sqlite3
+ExecStart=/usr/bin/python3.14 -m investigator.capabilities.pipeline_health.server --config /etc/hermes-lab/executor.json --socket-dir /run/hermes-lab-executor --state-dir /var/lib/hermes-lab-executor --capability-config /etc/hermes-lab/pipeline-health.json --collection-plan /etc/hermes-lab/collection.json --monitor-state /var/lib/hermes-lab-observations
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=5
@@ -39,4 +39,4 @@ LimitCORE=0
 Environment=PYTHONDONTWRITEBYTECODE=1
 
 [Install]
-WantedBy=hermes-lab.target
+WantedBy=hermes-lab-agent.target

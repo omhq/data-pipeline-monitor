@@ -1,5 +1,4 @@
 import argparse
-import fcntl
 import json
 import logging
 import os
@@ -9,36 +8,31 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Generator
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from typing import Any
 
 from collector.definition import feeds
 from incidents.database import connect, validate_schema
-from investigator.consumers.log_rules.matching import MatchError
-from investigator.logging_config import configure_logging
 from investigator.runtime.reports import export
+from monitor import pool, state
+from monitor.configurations import CONFIGURATIONS
+from monitor.configure import TEMPLATES, configure
+from monitor.log_rules.matching import MatchError
 from observations import store
 from observations.configuration import duration
 from observations.configurations.registry import ConfigurationRegistry
+from observations.console import configure_logging
+from observations.files import exclusive_lock, install_bytes
 
-from . import control
-from .configure_observations import configure
-from .locking import investigation_lock
+from . import control, monitor_state
 from .notification_store import LOCK_NAME, PRESERVED_FILES
-from .observation_configurations import CONFIGURATIONS
+from .services import CONFIGURATION, RUNTIME_CONFIG
 from .sessions import SessionUnavailable
 
 ROOT = Path("/srv/hermes-lab")
-APPROVED = Path("/etc/hermes-lab/executor.json")
-LOCK_FILES = {
-    ".poll.lock",
-    ".log-rules.lock",
-    ".investigation.lock",
-    LOCK_NAME,
-}
-OBSERVATIONS = Path("/var/lib/hermes-lab-observations/observations.sqlite3")
-COMPILED = Path("/etc/hermes-lab")
+FINDING_LOCKS = {".investigation.lock", LOCK_NAME}
+RESET_DATABASES = (store.FILENAME, pool.FILENAME)
 LOGGER = logging.getLogger(__name__)
 
 
@@ -78,13 +72,9 @@ def attempt_history(database: Path) -> list[tuple[str, int]]:
 
 
 def prepare_findings(
-    destination: Path,
-    attempts: list[tuple[str, int]],
-    definition: dict[str, Any],
-    account_id: str,
-    since_ms: int,
+    destination: Path, attempts: list[tuple[str, int]]
 ) -> None:
-    """Seed fresh source positions while retaining all spent attempts."""
+    """Seed an empty investigation queue while retaining spent attempts."""
     destination.mkdir(mode=0o700)
 
     with closing(connect(destination / "incidents.sqlite3")) as ledger:
@@ -93,43 +83,83 @@ def prepare_findings(
 
         export(ledger, destination)
 
-    with closing(
-        store.connect(destination.parent / "observations.sqlite3")
-    ) as evidence:
-        with evidence:
-            for feed in feeds(definition):
-                if feed.source.account != account_id:
-                    raise ValueError("Collection account changed")
-
-                store.register(evidence, feed.source, since_ms)
-
-            evidence.execute(
-                "UPDATE sources SET retained_since_ms = ?", (since_ms,)
-            )
-
     for path in (destination, *destination.rglob("*")):
         os.chown(path, 1000, 1000)
         path.chmod(0o700 if path.is_dir() else 0o600)
 
 
-@contextmanager
-def poll_lock(findings: Path) -> Generator[None]:
-    """Keep the existing lock inode so another reader cannot bypass it."""
-    with (findings / ".poll.lock").open("a+") as stream:
-        os.fchown(stream.fileno(), 1000, 1000)
-        os.fchmod(stream.fileno(), 0o600)
+def prepare_databases(
+    stage: Path, definition: dict[str, Any], account_id: str, since_ms: int
+) -> None:
+    """Seed fresh source positions and an empty event pool."""
+    with closing(store.connect(stage / store.FILENAME)) as evidence, evidence:
+        for feed in feeds(definition):
+            if feed.source.account != account_id:
+                raise ValueError("Collection account changed")
 
-        try:
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise SessionUnavailable(
-                "A collector poll is still active"
-            ) from None
+            store.register(evidence, feed.source, since_ms)
+
+        evidence.execute(
+            "UPDATE sources SET retained_since_ms = ?", (since_ms,)
+        )
+
+    pool.connect(stage / pool.FILENAME).close()
+
+
+@contextmanager
+def hold(paths: list[Path], busy: str) -> Generator[None]:
+    """Keep existing lock files so another process cannot bypass them."""
+    with ExitStack() as locks:
+        for path in paths:
+            if not locks.enter_context(exclusive_lock(path)):
+                raise SessionUnavailable(busy)
 
         yield
 
 
-def replace_findings(
+def save_originals(
+    root: Path,
+    archive: Path,
+    reset: dict[str, object],
+    registry: ConfigurationRegistry,
+) -> None:
+    archive.mkdir(parents=True, mode=0o700)
+    (archive / "findings").mkdir(mode=0o700)
+    (archive / "compiled").mkdir()
+    (archive / "reset.json").write_text(json.dumps(reset))
+
+    for filename in registry.yaml_filenames:
+        shutil.copy2(root / filename, archive / filename)
+
+    for filename in registry.compiled_filenames:
+        shutil.copy2(CONFIGURATION / filename, archive / "compiled" / filename)
+
+    for filename in RESET_DATABASES:
+        if (monitor_state.STATE / filename).exists():
+            shutil.copy2(monitor_state.STATE / filename, archive / filename)
+
+
+def install_state(
+    root: Path, source: Path, registry: ConfigurationRegistry
+) -> None:
+    """Install each file atomically; volumes may differ from the source."""
+    for filename in registry.yaml_filenames:
+        install_bytes(root / filename, (source / filename).read_bytes())
+
+    for filename in RESET_DATABASES:
+        if (source / filename).exists():
+            monitor_state.install_database(source / filename, filename)
+        else:
+            (monitor_state.STATE / filename).unlink(missing_ok=True)
+
+    for filename in registry.compiled_filenames:
+        install_bytes(
+            CONFIGURATION / filename,
+            (source / "compiled" / filename).read_bytes(),
+        )
+
+
+def replace_state(
     root: Path,
     stage: Path,
     since_ms: int,
@@ -137,74 +167,36 @@ def replace_findings(
     *,
     registry: ConfigurationRegistry = CONFIGURATIONS,
 ) -> Path:
-    """Archive findings and roll back failed replacements."""
+    """Archive collected state and roll back a failed replacement."""
     findings = root / "findings"
     archive = root / "checkpoints" / ("collector-reset-" + str(time.time_ns()))
-
-    archive.mkdir(parents=True, mode=0o700)
-
-    saved = archive / "findings"
-
-    saved.mkdir(mode=0o700)
-
-    for source in (
-        *(root / filename for filename in registry.yaml_filenames),
-        root / "ops/investigator.runtime.json",
-    ):
-        if source.exists():
-            shutil.copy2(source, archive / source.name)
-
-    (archive / "reset.json").write_text(
-        json.dumps(
-            {
-                "start_ms": since_ms,
-                "previous_mode": "running" if was_running else "paused",
-            }
-        )
+    save_originals(
+        root,
+        archive,
+        {
+            "start_ms": since_ms,
+            "previous_mode": "running" if was_running else "paused",
+        },
+        registry,
     )
-
-    compiled_archive = archive / "compiled"
-    compiled_archive.mkdir()
-
-    for filename in registry.compiled_filenames:
-        shutil.copy2(COMPILED / filename, compiled_archive / filename)
-
-    if OBSERVATIONS.exists():
-        shutil.copy2(OBSERVATIONS, archive / "observations.sqlite3")
-
+    saved = archive / "findings"
     moved = []
     installed = []
 
     try:
-        for path in findings.iterdir():
-            if path.name not in LOCK_FILES | PRESERVED_FILES:
-                path.rename(saved / path.name)
-                moved.append(path.name)
+        if (stage / "findings").exists():
+            for path in list(findings.iterdir()):
+                if path.name not in FINDING_LOCKS | PRESERVED_FILES:
+                    path.rename(saved / path.name)
+                    moved.append(path.name)
 
-        for path in (stage / "findings").iterdir():
-            path.rename(findings / path.name)
-            installed.append(path.name)
+            for path in list((stage / "findings").iterdir()):
+                path.rename(findings / path.name)
+                installed.append(path.name)
 
-        for filename in registry.yaml_filenames:
-            (stage / filename).replace(root / filename)
-
-        (stage / "observations.sqlite3").replace(OBSERVATIONS)
-        os.chown(OBSERVATIONS, 1000, OBSERVATIONS.parent.stat().st_gid)
-        OBSERVATIONS.chmod(0o640)
-
-        for filename in registry.compiled_filenames:
-            (stage / "compiled" / filename).replace(COMPILED / filename)
+        install_state(root, stage, registry)
     except BaseException:
-        if (archive / "observations.sqlite3").exists():
-            shutil.copy2(archive / "observations.sqlite3", OBSERVATIONS)
-            os.chown(OBSERVATIONS, 1000, OBSERVATIONS.parent.stat().st_gid)
-            OBSERVATIONS.chmod(0o640)
-
-        for filename in registry.yaml_filenames:
-            shutil.copy2(archive / filename, root / filename)
-
-        for path in compiled_archive.iterdir():
-            shutil.copy2(path, COMPILED / path.name)
+        install_state(root, archive, registry)
 
         for name in installed:
             (findings / name).rename(stage / "findings" / name)
@@ -225,69 +217,65 @@ def reset_collector(
 ) -> Path:
     """Validate before pausing and retain authentication and running intent."""
     since_ms = start_time(since, int(time.time() * 1000))
-    approved = json.loads(APPROVED.read_text())
+    approved = json.loads(RUNTIME_CONFIG.read_text())
+    findings = ROOT / "findings"
+    has_findings = findings.exists()
 
     with tempfile.TemporaryDirectory(
         prefix=".collector-reset-", dir=ROOT
     ) as temporary:
         stage = Path(temporary)
+
         for filename in registry.yaml_filenames:
             shutil.copy2(ROOT / filename, stage / filename)
 
         definition = configure(
             stage,
-            ROOT / "code/investigator/runtime",
+            TEMPLATES,
             approved,
             stage / "compiled",
             catalog_source=observations,
             registry=registry,
         )
-        findings = ROOT / "findings"
 
-        with investigation_lock(findings / ".investigation.lock") as acquired:
-            if not acquired:
-                raise SessionUnavailable(
-                    "An investigation is active; finish it or pause the lab "
-                    "before resetting the collector"
-                )
-
-            attempts = attempt_history(findings / "incidents.sqlite3")
-
-            prepare_findings(
-                stage / "findings",
-                attempts,
-                definition,
-                approved["account_id"],
-                since_ms,
+        with hold(
+            [findings / ".investigation.lock"] if has_findings else [],
+            "An investigation is active; finish it or pause the lab "
+            "before resetting the collector",
+        ):
+            prepare_databases(
+                stage, definition, approved["account_id"], since_ms
             )
 
+            if has_findings:
+                prepare_findings(
+                    stage / "findings",
+                    attempt_history(findings / "incidents.sqlite3"),
+                )
+
             was_running = (ROOT / "ops/enabled").exists()
+            jobs = [monitor_state.STATE / name for name in state.LOCK_FILES]
+
+            if has_findings:
+                jobs.append(findings / LOCK_NAME)
 
             try:
                 control.pause()
 
-                with investigation_lock(
-                    findings / LOCK_NAME
-                ) as notification_lock:
-                    if not notification_lock:
-                        raise SessionUnavailable(
-                            "A report delivery is still active"
-                        )
-
-                    with poll_lock(findings):
-                        archive = replace_findings(
-                            ROOT,
-                            stage,
-                            since_ms,
-                            was_running,
-                            registry=registry,
-                        )
+                with hold(jobs, "A monitoring or delivery job is active"):
+                    archive = replace_state(
+                        ROOT,
+                        stage,
+                        since_ms,
+                        was_running,
+                        registry=registry,
+                    )
             finally:
                 if was_running:
                     control.start_services()
 
     LOGGER.info(
-        "Collector reset; previous findings and queue archived at %s. "
+        "Collector reset; previous events and findings archived at %s. "
         "Attempt budgets retained; %s",
         archive,
         "runtime resumed." if was_running else "runtime remains paused.",

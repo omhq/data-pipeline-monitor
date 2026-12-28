@@ -1,7 +1,7 @@
 import json
+from pathlib import Path
 from typing import Any
 
-from incidents.specification import validate_investigation
 from investigator.capabilities.pipeline_health.investigation import (
     investigate as investigate_health,
 )
@@ -15,6 +15,9 @@ from investigator.runtime.sessions import (
 from tool_boundary.catalog import ToolPackages
 from tool_boundary.loader import load_tools
 from tool_boundary.services.cloudwatch import CloudWatchProvider
+
+RUNBOOK = Path(__file__).parents[1] / "runbooks/INCIDENT.md"
+DEFAULT_OBJECTIVE = "Explain the matched symptom using authorized evidence."
 
 
 def incident_specification(row: dict[str, Any]) -> dict[str, Any]:
@@ -80,15 +83,15 @@ def investigate(row: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
 
     settings = row["definition"]["investigation"]
 
-    validate_investigation(settings, defaults=True)
-
     prompt = (
-        settings["instructions"]
+        RUNBOOK.read_text()
+        + "\nPipeline investigation instructions:\n"
+        + settings.get("instructions", "None supplied.")
         + "\nConfigured investigation:\n"
         + json.dumps(
             {
                 "incident_id": row["id"],
-                "objective": settings["objective"],
+                "objective": settings.get("objective", DEFAULT_OBJECTIVE),
                 "authorized_tools": tools,
                 "configured_resources": load_tools(config).describe(),
                 "scope": specification,
