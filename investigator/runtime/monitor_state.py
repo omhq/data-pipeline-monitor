@@ -5,8 +5,7 @@ from contextlib import closing
 from pathlib import Path
 
 from monitor import pool, state
-from monitor.configurations import CONFIGURATIONS
-from observations.configurations.registry import ConfigurationRegistry
+from monitor.configurations import YAML_FILENAME
 
 STATE = state.DIRECTORY
 
@@ -21,15 +20,9 @@ def install_database(source: Path, filename: str) -> None:
     staged.replace(STATE / filename)
 
 
-def snapshot(
-    root: Path,
-    destination: Path,
-    *,
-    registry: ConfigurationRegistry = CONFIGURATIONS,
-) -> None:
-    for filename in registry.yaml_filenames:
-        if (root / filename).exists():
-            shutil.copy2(root / filename, destination / filename)
+def snapshot(root: Path, destination: Path) -> None:
+    if (root / YAML_FILENAME).exists():
+        shutil.copy2(root / YAML_FILENAME, destination / YAML_FILENAME)
 
     for filename in state.DATABASES:
         live = STATE / filename
@@ -74,17 +67,11 @@ def validate(source: Path) -> None:
                 )
 
 
-def restore(
-    root: Path,
-    source: Path,
-    *,
-    registry: ConfigurationRegistry = CONFIGURATIONS,
-) -> None:
-    for filename in registry.yaml_filenames:
-        if (source / filename).is_file():
-            shutil.copy2(source / filename, root / filename)
-            os.chown(root / filename, 0, 0)
-            (root / filename).chmod(0o644)
+def restore(root: Path, source: Path) -> None:
+    if (source / YAML_FILENAME).is_file():
+        shutil.copy2(source / YAML_FILENAME, root / YAML_FILENAME)
+        os.chown(root / YAML_FILENAME, 0, 0)
+        (root / YAML_FILENAME).chmod(0o644)
 
     for filename in state.DATABASES:
         database = stored_database(source, filename)

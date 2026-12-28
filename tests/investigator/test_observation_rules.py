@@ -1,27 +1,28 @@
-import copy
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
 
-from monitor.log_rules.definition import load, validate
+from monitor.definition import compile_definition
+from monitor.log_rules.definition import flatten, validate
 from monitor.log_rules.matching import Matcher, MatchError
 from observations.configuration import InvalidConfiguration
 from observations.yaml import load_yaml
 
 TEMPLATE = (
-    Path(__file__).resolve().parents[2] / "monitor/templates/log-rules.yaml"
+    Path(__file__).resolve().parents[2] / "monitor/templates/pipelines.yaml"
 )
 
 
 def definition() -> dict[str, Any]:
-    value = load(TEMPLATE)
+    """Compile the installed template with one problem of our own."""
+    value = compile_definition(load_yaml(TEMPLATE)).log_rules
     value["consumer"]["subscriptions"]["processor_logs"][
         "initial_lookback"
     ] = "2m"
-    value["rules"] = {
+    value["pipelines"]["synthetic_loader"]["problems"] = {
         "connection_failure": {
-            "source": "processor_logs",
+            "log": "processor_logs",
             "severity": "error",
             "match": {
                 "all": [{"contains": "JDBC"}, {"regex": r"(?i)timed out"}]
@@ -49,7 +50,8 @@ class DefinitionTests(unittest.TestCase):
 
     def test_rules_must_name_subscribed_sources(self) -> None:
         value = definition()
-        value["rules"]["connection_failure"]["source"] = "unsubscribed"
+        pipeline = value["pipelines"]["synthetic_loader"]
+        pipeline["problems"]["connection_failure"]["log"] = "unsubscribed"
 
         with self.assertRaises(InvalidConfiguration):
             validate(value)
@@ -57,20 +59,25 @@ class DefinitionTests(unittest.TestCase):
     def test_investigation_instructions_are_bounded_and_strict(self) -> None:
         for instructions in (None, [], "", " \n", "x" * 8001, "界" * 6000):
             value = definition()
-            value["investigation"]["instructions"] = instructions
+            value["pipelines"]["synthetic_loader"]["investigation"][
+                "instructions"
+            ] = instructions
 
             with self.assertRaises(InvalidConfiguration):
                 validate(value)
 
     def test_rules_work_without_investigation_context(self) -> None:
         value = definition()
-        del value["investigation"]
+        del value["pipelines"]["synthetic_loader"]["investigation"]
         self.assertEqual(validate(value), value)
 
 
 class MatcherTests(unittest.TestCase):
     def test_messy_multiline_text_and_literal_metacharacters(self) -> None:
-        rules = definition()["rules"]
+        rules = flatten(definition())
+        rules["connection_failure"] = rules.pop(
+            "synthetic_loader.connection_failure"
+        )
         rules["literal"] = {
             "severity": "warning",
             "match": {"contains": "retry[2].*"},
@@ -144,7 +151,7 @@ class MatcherTests(unittest.TestCase):
         self.assertFalse(process.is_alive())
 
     def test_oversized_block_is_unknown_instead_of_a_nonmatch(self) -> None:
-        rules = copy.deepcopy(definition()["rules"])
+        rules = flatten(definition())
 
         with Matcher(rules) as matcher:
             with self.assertRaisesRegex(MatchError, "byte limit"):

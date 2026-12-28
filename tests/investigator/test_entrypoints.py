@@ -111,8 +111,8 @@ class EntrypointTests(unittest.TestCase):
                 self.assertIn("tool_boundary/services/s3.py", names)
                 self.assertIn("tool_boundary/providers/aws.py", names)
                 self.assertIn("tool_boundary/registered.py", names)
-                self.assertIn("observations/configurations/base.py", names)
-                self.assertIn("observations/configurations/registry.py", names)
+                self.assertIn("observations/configuration.py", names)
+                self.assertIn("monitor/definition.py", names)
                 self.assertIn("investigator/capabilities/__init__.py", names)
                 self.assertIn(
                     "investigator/capabilities/pipeline_health/server.py",
@@ -130,7 +130,6 @@ class EntrypointTests(unittest.TestCase):
 
         for name in (
             "collector/poll.py",
-            "collector/configure.py",
             "collector/requirements.txt",
             "incidents/database.py",
             "incidents/queue.py",
@@ -141,8 +140,7 @@ class EntrypointTests(unittest.TestCase):
             "collector/providers/aws/client.py",
             "investigator/runtime/notification_aws.py",
             "investigator/runtime/reports.py",
-            "monitor/templates/observations.yaml",
-            "monitor/templates/pipeline-health.yaml",
+            "monitor/templates/pipelines.yaml",
             "investigator/capabilities/pipeline_health/skills/"
             "investigate_pipeline_health/SKILL.md",
         ):

@@ -37,9 +37,9 @@ class PollTests(unittest.TestCase):
 
         collection = root / "collection.json"
         value = definition()
-        value["rules"] = {
+        value["pipelines"]["synthetic_loader"]["problems"] = {
             "failure": {
-                "source": "processor_logs",
+                "log": "processor_logs",
                 "severity": "error",
                 "match": {"contains": "failed"},
             }

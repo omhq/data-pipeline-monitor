@@ -5,6 +5,7 @@ from typing import Any
 
 import yaml
 
+from monitor.definition import compile_definition
 from monitor.pipeline_health.evidence import EvidenceReader
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,13 +33,11 @@ CONFIG: dict[str, Any] = {
 
 
 def documented_definitions() -> list[dict[str, Any]]:
-    """Load the guide's examples with context for tests that read it."""
+    """Compile the guide's examples with context for tests that read it."""
     guide = (ROOT / "docs/OBSERVATION_CONFIG.md").read_text()
-    section = guide.split("## Expected deliveries", 1)[1]
-    section = section.split("\n## ", 1)[0]
     definitions = [
-        yaml.safe_load(block)
-        for block in re.findall(r"```yaml\n(.*?)\n```", section, re.S)
+        compile_definition(yaml.safe_load(block)).pipeline_health
+        for block in re.findall(r"```yaml\n(version:.*?)\n```", guide, re.S)
     ]
 
     for definition in definitions:

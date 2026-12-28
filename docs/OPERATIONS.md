@@ -30,12 +30,10 @@ Use `--limit 50` to see more. Locally, use `make events ARGS="--level bad"`.
 
 ## Change what is monitored
 
-On the runtime host, edit the [YAML files](OBSERVATION_CONFIG.md) and restart:
+On the runtime host, edit the [YAML file](OBSERVATION_CONFIG.md) and restart:
 
 ```bash
-sudoedit /srv/hermes-lab/observations.yaml
-sudoedit /srv/hermes-lab/log-rules.yaml
-sudoedit /srv/hermes-lab/pipeline-health.yaml
+sudoedit /srv/hermes-lab/pipelines.yaml
 sudo labctl restart
 ```
 
@@ -44,13 +42,13 @@ open Hermes chat.
 
 ### Try a log rule
 
-Save some log text in a file on the runtime host and test your rules on it:
+Save some log text in a file on the runtime host and test your `problems` on it:
 
 ```bash
 cd /srv/hermes-lab/code
 /srv/hermes-lab/collector-venv-py314/bin/python -m monitor.log_rules.preview \
-  --definition /srv/hermes-lab/log-rules.yaml \
-  --source processor_logs --text /tmp/example-log.txt
+  --definition /srv/hermes-lab/pipelines.yaml \
+  --log processor_logs --text /tmp/example-log.txt
 ```
 
 ## Ask Hermes

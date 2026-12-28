@@ -506,7 +506,8 @@ class PipelineHealthTests(unittest.TestCase):
         )
         self.assertTrue(response["ok"], response)
         self.assertEqual(
-            set(response["data"]["sources"]), {"lab_input", "lab_output"}
+            set(response["data"]["sources"]),
+            {"synthetic_loader.input", "synthetic_loader.output_arrived"},
         )
         self.assertEqual(len(response["data"]["targets"]), 2)
         self.assertEqual(response["references"], [])

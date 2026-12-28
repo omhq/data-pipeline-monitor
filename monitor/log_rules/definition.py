@@ -1,13 +1,18 @@
-from pathlib import Path
 from typing import Any
 
 from monitor.investigation import validate_investigation
-from observations.configuration import InvalidConfiguration, fields, name
+from observations.configuration import (
+    InvalidConfiguration,
+    fields,
+    name,
+    within,
+)
 from observations.subscriptions import manifest
-from observations.yaml import load_yaml
 
+VERSION = 2
 SEVERITIES = {"warning": 1, "error": 2, "critical": 3}
 MAX_CONDITIONS = 128
+MAX_RULES = 64
 
 
 def condition(
@@ -39,41 +44,68 @@ def condition(
 
 
 def validate(value: object) -> dict[str, Any]:
-    definition = fields(
-        value, {"version", "consumer", "rules"}, {"investigation"}
-    )
+    definition = fields(value, {"version", "consumer", "pipelines"})
 
-    if type(definition["version"]) is not int or definition["version"] != 1:
-        raise InvalidConfiguration("Log rules require version 1")
+    if (
+        type(definition["version"]) is not int
+        or definition["version"] != VERSION
+    ):
+        raise InvalidConfiguration(f"Log rules require version {VERSION}")
 
-    consumer = manifest(definition)
+    subscribed = {item.source for item in manifest(definition).subscriptions}
+    pipelines = definition["pipelines"]
 
-    if "investigation" in definition:
-        validate_investigation(definition["investigation"])
+    if type(pipelines) is not dict:
+        raise InvalidConfiguration("Name each pipeline")
 
-    rules = definition["rules"]
+    for pipeline_id, raw in pipelines.items():
+        name(pipeline_id)
 
-    if type(rules) is not dict or not 1 <= len(rules) <= 64:
-        raise InvalidConfiguration("Define one to sixty-four log rules")
+        with within(pipeline_id):
+            pipeline = fields(raw, {"problems"}, {"investigation"})
 
-    subscribed = {item.source for item in consumer.subscriptions}
+            if "investigation" in pipeline:
+                validate_investigation(pipeline["investigation"])
 
-    for identifier, rule in rules.items():
-        name(identifier)
-        fields(rule, {"source", "severity", "match"})
+            problems = pipeline["problems"]
 
-        if rule["source"] not in subscribed:
-            raise InvalidConfiguration("A rule must use a subscribed source")
-        if (
-            type(rule["severity"]) is not str
-            or rule["severity"] not in SEVERITIES
-        ):
-            raise InvalidConfiguration("Unsupported severity")
+            if type(problems) is not dict or not problems:
+                raise InvalidConfiguration("Name at least one problem")
 
-        condition(rule["match"])
+            for identifier, problem in problems.items():
+                name(identifier)
+
+                with within(identifier):
+                    validate_problem(problem, subscribed)
+
+    if len(flatten(definition)) > MAX_RULES:
+        raise InvalidConfiguration("Define at most sixty-four problems")
 
     return definition
 
 
-def load(path: Path) -> dict[str, Any]:
-    return validate(load_yaml(path))
+def validate_problem(value: object, subscribed: set[str]) -> None:
+    problem = fields(value, {"log", "severity", "match"})
+
+    if name(problem["log"]) not in subscribed:
+        raise InvalidConfiguration("A problem must use a subscribed log")
+    if (
+        type(problem["severity"]) is not str
+        or problem["severity"] not in SEVERITIES
+    ):
+        raise InvalidConfiguration("Unsupported severity")
+
+    condition(problem["match"])
+
+
+def flatten(definition: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Key every problem by pipeline, since pipelines may share a log."""
+    return {
+        f"{pipeline_id}.{identifier}": {
+            "pipeline": pipeline_id,
+            "id": identifier,
+            **problem,
+        }
+        for pipeline_id, pipeline in definition["pipelines"].items()
+        for identifier, problem in pipeline["problems"].items()
+    }

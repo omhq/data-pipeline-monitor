@@ -54,7 +54,7 @@ def publish_log_match(
         evidence={
             **(run or {}),
             "observation": {
-                "source_id": event.subject,
+                "source_id": details["log"],
                 "source_key": details["source_key"],
                 "account_id": event.account,
                 "region": details["region"],

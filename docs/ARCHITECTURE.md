@@ -76,7 +76,7 @@ The first four never depend on the Hermes code.
 
 - **New log source:** add a connector in `collector/connectors/` and list it in
   `collector/registered.py`.
-- **New check:** add it under `monitor/` and list any new YAML file in
-  `monitor/configurations.py`.
+- **New check:** add it under `monitor/pipeline_health/` and give it a setting under
+  `expect` in `monitor/pipeline_health/definition.py`.
 - **New Hermes tool:** add a service in `tool_boundary/services/`, list it in
   `tool_boundary/registered.py`, and add its plugin in `investigator/tools/`.

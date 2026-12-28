@@ -130,9 +130,9 @@ class SharedCollectionTests(unittest.TestCase):
             1,
         )
         changed = copy.deepcopy(self.rules)
-        changed["rules"]["connection_failure"]["match"] = {
-            "contains": "success"
-        }
+        changed["pipelines"]["synthetic_loader"]["problems"][
+            "connection_failure"
+        ]["match"] = {"contains": "success"}
         with self.assertRaises(ValueError):
             consume(changed, self.compiled, self.database, self.events, 1001)
 

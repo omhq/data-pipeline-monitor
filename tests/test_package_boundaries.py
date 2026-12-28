@@ -218,11 +218,10 @@ assert not any(name.startswith(host_modules) for name in sys.modules)
             ("observations", "monitor", "investigator"),
             """
 import sys
-from monitor.configurations import CONFIGURATIONS
+from monitor.configurations import YAML_FILENAME
 from investigator.runtime import monitor_state
 
-assert CONFIGURATIONS.yaml_filenames
-assert monitor_state.CONFIGURATIONS is CONFIGURATIONS
+assert monitor_state.YAML_FILENAME is YAML_FILENAME
 assert not any(name.startswith((
     "yaml", "collector", "monitor.pipeline_health", "monitor.log_rules"
 )) for name in sys.modules)

@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from typing import Any
 
 from monitor.pool import MonitorEvent
@@ -7,7 +8,40 @@ from .definition import SEVERITIES
 
 
 def detect(
-    alias: str,
+    log: str,
+    source: dict[str, Any],
+    record: dict[str, Any],
+    matched: dict[str, list[list[int]]],
+    rules: dict[str, dict[str, Any]],
+    now: int,
+    investigations: Mapping[str, dict[str, str]],
+) -> list[MonitorEvent]:
+    """Describe one matched log record for each pipeline it affects."""
+    pipelines = sorted(
+        {rules[identifier]["pipeline"] for identifier in matched}
+    )
+    return [
+        describe(
+            pipeline,
+            log,
+            source,
+            record,
+            {
+                identifier: spans
+                for identifier, spans in matched.items()
+                if rules[identifier]["pipeline"] == pipeline
+            },
+            rules,
+            now,
+            investigations.get(pipeline),
+        )
+        for pipeline in pipelines
+    ]
+
+
+def describe(
+    pipeline: str,
+    log: str,
     source: dict[str, Any],
     record: dict[str, Any],
     matched: dict[str, list[list[int]]],
@@ -15,10 +49,10 @@ def detect(
     now: int,
     investigation: dict[str, str] | None,
 ) -> MonitorEvent:
-    """Describe one matched log record; its rules identify the event."""
+    """Build one event; its matched problems identify it."""
     matches = [
         {
-            "rule_id": identifier,
+            "rule_id": rules[identifier]["id"],
             "severity": rules[identifier]["severity"],
             "revision": fingerprint(rules[identifier]),
             "spans": matched[identifier],
@@ -40,15 +74,16 @@ def detect(
         identifier="log-" + identity[:32],
         level="warning" if severity == "warning" else "bad",
         kind="log_match",
-        subject=alias,
+        subject=pipeline,
         account=source["account"],
         detected_at=now,
         summary=(
-            f"{alias} matched "
+            f"{pipeline} matched "
             + ", ".join(match["rule_id"] for match in matches)
             + f" ({severity})"
         ),
         details={
+            "log": log,
             "connector": source["connector"],
             "source_key": source["key"],
             "region": source["region"],

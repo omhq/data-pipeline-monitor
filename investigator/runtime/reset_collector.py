@@ -16,12 +16,11 @@ from collector.definition import feeds
 from incidents.database import connect, validate_schema
 from investigator.runtime.reports import export
 from monitor import pool, state
-from monitor.configurations import CONFIGURATIONS
+from monitor.configurations import COMPILED_FILENAMES, YAML_FILENAME
 from monitor.configure import TEMPLATES, configure
 from monitor.log_rules.matching import MatchError
 from observations import store
 from observations.configuration import duration
-from observations.configurations.registry import ConfigurationRegistry
 from observations.console import configure_logging
 from observations.files import exclusive_lock, install_bytes
 
@@ -121,17 +120,15 @@ def save_originals(
     root: Path,
     archive: Path,
     reset: dict[str, object],
-    registry: ConfigurationRegistry,
 ) -> None:
     archive.mkdir(parents=True, mode=0o700)
     (archive / "findings").mkdir(mode=0o700)
     (archive / "compiled").mkdir()
     (archive / "reset.json").write_text(json.dumps(reset))
 
-    for filename in registry.yaml_filenames:
-        shutil.copy2(root / filename, archive / filename)
+    shutil.copy2(root / YAML_FILENAME, archive / YAML_FILENAME)
 
-    for filename in registry.compiled_filenames:
+    for filename in COMPILED_FILENAMES:
         shutil.copy2(CONFIGURATION / filename, archive / "compiled" / filename)
 
     for filename in RESET_DATABASES:
@@ -139,12 +136,9 @@ def save_originals(
             shutil.copy2(monitor_state.STATE / filename, archive / filename)
 
 
-def install_state(
-    root: Path, source: Path, registry: ConfigurationRegistry
-) -> None:
+def install_state(root: Path, source: Path) -> None:
     """Install each file atomically; volumes may differ from the source."""
-    for filename in registry.yaml_filenames:
-        install_bytes(root / filename, (source / filename).read_bytes())
+    install_bytes(root / YAML_FILENAME, (source / YAML_FILENAME).read_bytes())
 
     for filename in RESET_DATABASES:
         if (source / filename).exists():
@@ -152,7 +146,7 @@ def install_state(
         else:
             (monitor_state.STATE / filename).unlink(missing_ok=True)
 
-    for filename in registry.compiled_filenames:
+    for filename in COMPILED_FILENAMES:
         install_bytes(
             CONFIGURATION / filename,
             (source / "compiled" / filename).read_bytes(),
@@ -164,8 +158,6 @@ def replace_state(
     stage: Path,
     since_ms: int,
     was_running: bool,
-    *,
-    registry: ConfigurationRegistry = CONFIGURATIONS,
 ) -> Path:
     """Archive collected state and roll back a failed replacement."""
     findings = root / "findings"
@@ -177,7 +169,6 @@ def replace_state(
             "start_ms": since_ms,
             "previous_mode": "running" if was_running else "paused",
         },
-        registry,
     )
     saved = archive / "findings"
     moved = []
@@ -194,9 +185,9 @@ def replace_state(
                 path.rename(findings / path.name)
                 installed.append(path.name)
 
-        install_state(root, stage, registry)
+        install_state(root, stage)
     except BaseException:
-        install_state(root, archive, registry)
+        install_state(root, archive)
 
         for name in installed:
             (findings / name).rename(stage / "findings" / name)
@@ -211,9 +202,7 @@ def replace_state(
 
 def reset_collector(
     since: str = "now",
-    observations: Path | None = None,
-    *,
-    registry: ConfigurationRegistry = CONFIGURATIONS,
+    pipelines: Path | None = None,
 ) -> Path:
     """Validate before pausing and retain authentication and running intent."""
     since_ms = start_time(since, int(time.time() * 1000))
@@ -226,16 +215,14 @@ def reset_collector(
     ) as temporary:
         stage = Path(temporary)
 
-        for filename in registry.yaml_filenames:
-            shutil.copy2(ROOT / filename, stage / filename)
+        shutil.copy2(ROOT / YAML_FILENAME, stage / YAML_FILENAME)
 
         definition = configure(
             stage,
             TEMPLATES,
             approved,
             stage / "compiled",
-            catalog_source=observations,
-            registry=registry,
+            pipelines,
         )
 
         with hold(
@@ -268,7 +255,6 @@ def reset_collector(
                         stage,
                         since_ms,
                         was_running,
-                        registry=registry,
                     )
             finally:
                 if was_running:
@@ -292,7 +278,7 @@ def main() -> None:
     parser.add_argument(
         "--since", default="now", help="now or a lookback up to 24h"
     )
-    parser.add_argument("--observations", type=Path)
+    parser.add_argument("--pipelines", type=Path)
 
     args = parser.parse_args()
 
@@ -300,7 +286,7 @@ def main() -> None:
         raise SystemExit("Use sudo labctl reset-collector")
 
     try:
-        reset_collector(args.since, args.observations)
+        reset_collector(args.since, args.pipelines)
     except (
         ValueError,
         MatchError,

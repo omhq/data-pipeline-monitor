@@ -78,7 +78,6 @@ for module in (
     "collector.registered",
     "collector.connectors.cloudwatch",
     "collector.collection",
-    "collector.configure",
     "collector.poll",
 ):
     importlib.import_module(module)

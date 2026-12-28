@@ -12,9 +12,11 @@ from unittest.mock import patch
 from incidents.database import connect
 from investigator.runtime import investigation_worker
 from investigator.runtime.deploy import PROJECT_ROOT
-from monitor.log_rules.definition import load
+from monitor.definition import compile_definition
+from monitor.log_rules.definition import flatten
 from monitor.log_rules.matching import Matcher
 from observations.console import configure_logging, write_json
+from observations.yaml import load_yaml
 from pipeline.logging_config import (
     configure_logging as configure_pipeline_logging,
 )
@@ -137,7 +139,7 @@ class LoggingTests(unittest.TestCase):
         self.assertEqual(root_output.getvalue(), "")
         lines = stdout.getvalue().splitlines()
         self.assertEqual(len(lines), 2)
-        rules = load(TEMPLATE)["rules"]
+        rules = flatten(compile_definition(load_yaml(TEMPLATE)).log_rules)
 
         with Matcher(rules) as matcher:
             matches = matcher.match(lines)
@@ -147,7 +149,7 @@ class LoggingTests(unittest.TestCase):
             self.assertEqual(event["level"], "ERROR")
             self.assertEqual(event["status"], "failed")
             self.assertEqual(event["message"], payload["message"])
-            self.assertIn("processor_failed", matched)
+            self.assertIn("synthetic_loader.processor_failed", matched)
 
     def test_preview_returns_json_matches(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -162,7 +164,7 @@ class LoggingTests(unittest.TestCase):
                     "monitor.log_rules.preview",
                     "--definition",
                     str(TEMPLATE),
-                    "--source",
+                    "--log",
                     "processor_logs",
                     "--text",
                     str(text),
@@ -175,6 +177,9 @@ class LoggingTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
-            json.loads(result.stdout)["processor_failed"]["severity"], "error"
+            json.loads(result.stdout)["synthetic_loader.processor_failed"][
+                "severity"
+            ],
+            "error",
         )
         self.assertEqual(result.stderr, "")
