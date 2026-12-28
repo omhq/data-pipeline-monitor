@@ -1,4 +1,4 @@
-# Hermes Data Reliability
+# Pipeline Monitor
 
 Describe a healthy data pipeline in YAML and get an event when reality differs.
 A monitoring engine collects existing logs, applies your match rules, and checks

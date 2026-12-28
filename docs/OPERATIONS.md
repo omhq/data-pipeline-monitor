@@ -1,4 +1,4 @@
-# Operating Hermes Lab
+# Operating Pipeline Monitor
 
 Your day-to-day controls: start monitoring, read events, and pause when you're
 done. The synthetic pipeline has a separate switch. Commands marked “Hermes”
@@ -71,7 +71,7 @@ Local volumes have no AWS Backup coverage; see
 Run commands on your local machine from the repository root:
 
 ```bash
-cd /path/to/hermes-data-reliability
+cd /path/to/pipeline-monitor
 ```
 
 Replace profile, region, and key placeholders with your agent Terraform inputs
