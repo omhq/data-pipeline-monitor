@@ -1,10 +1,11 @@
 # Operating Hermes Lab
 
-Your day-to-day controls: start the lab, follow the evidence, and pause when
-you're done. The agent and synthetic pipeline have separate switches.
+Your day-to-day controls: start monitoring, read events, and pause when you're
+done. The synthetic pipeline has a separate switch. Commands marked “Hermes”
+need [`hermes_enabled`](SETUP.md#enable-hermes); the rest work without it.
 
-“Your local machine” is your computer; the “runtime host” runs the collector
-and investigator. The local container and EC2 use the same Linux/systemd
+“Your local machine” is your computer; the “runtime host” runs the monitoring
+engine and optional Hermes. The local container and EC2 use the same Linux/systemd
 services. Use the Make targets below for your local container; the SSH workflow
 connects to EC2.
 
@@ -17,23 +18,24 @@ Python; local Python and `.venv` are optional:
 | Action | Command |
 | --- | --- |
 | Build and run with live logs; Ctrl+C stops local containers | `make up` |
-| Inspect services, health, and budget | `make status` |
+| Inspect services, health, and event counts | `make status` |
+| List monitoring events | `make events` |
 | Follow service logs | `make logs` |
-| Pause workers and Hermes containers | `make stop` |
+| Pause all services | `make stop` |
 | Resume after a pause | `make start` |
 | Restart services | `make restart` |
-| Authenticate Hermes | `make login` |
-| Investigate interactively | `make chat` |
+| Hermes: authenticate | `make login` |
+| Hermes: investigate interactively | `make chat` |
 | Open a runtime host shell | `make shell` |
 | Stop the host, preserving volumes | `make down` |
 
 Keep `make up` running in one terminal. After startup completes, run the other
 commands in a second terminal on your local machine at the repository root.
 Build output and service logs appear in the first terminal. Ctrl+C stops the
-local runtime host, services, and nested Hermes containers; allow up to 90
+local runtime host, services, and any nested containers; allow up to 90
 seconds for shutdown. Saved state stays in Docker volumes.
 
-Pass command options with `ARGS`, for example `make chat ARGS="--minutes 15"`.
+Pass command options with `ARGS`, for example `make events ARGS="--level bad"`.
 Inside `make shell`, use the same `labctl`, `systemctl`, `journalctl`, and
 `/srv/hermes-lab/` paths documented for the runtime host. To configure YAML,
 edit it there and run `labctl restart` to validate and compile it.
@@ -58,7 +60,7 @@ After changing resource allowlists or optional role settings in
 `.local/runtime.yaml`, run `make configure AWS_PROFILE=YOUR_PROFILE`, then
 `make up` to activate the reviewed configuration.
 
-`make down` keeps OAuth, findings, observations, executor history, and nested
+`make down` keeps OAuth, findings, evidence, events, check history, and nested
 Docker images in project-specific named volumes. A later `make up` preserves
 your pause choice. Checkpoints use `labctl checkpoint` inside `make shell`.
 Local volumes have no AWS Backup coverage; see
@@ -119,28 +121,45 @@ terraform -chdir=infra/aws-agent output -raw ssh_destination
 Prefer live lookup after stop/start. After replacement, use current Terraform
 state for the new instance ID.
 
-## Stop, start, and check the agent
+## Stop, start, and check the runtime
 
 | Action | Command |
 | --- | --- |
-| Check runtime, timers, health, and budget | `sudo labctl status` |
-| Pause workers and stop both containers | `sudo labctl pause` |
+| Check timers, health, event counts, and Hermes budget | `sudo labctl status` |
+| List monitoring events | `sudo labctl events` |
+| Pause everything | `sudo labctl pause` |
 | Resume | `sudo labctl start` |
 | Restart | `sudo labctl restart` |
-| Investigate through chat | `sudo labctl chat` |
+| Hermes: investigate through chat | `sudo labctl chat` |
 
 `stop` aliases `pause`. Use `labctl` to coordinate services; pause choice,
-results, and login survive reboot. Status shows budget `used`, `remaining`,
-and `next_available_utc`.
+results, and login survive reboot. With Hermes enabled, status also shows its
+containers and budget `used`, `remaining`, and `next_available_utc`.
 
 Collection continues during chat; automatic investigations wait without spending
 attempts. Pause keeps health/backups active and does not stop hosting charges.
 It is a healthy state, but synthetic generation keeps running until you disable
 it separately.
 
+## Read monitoring events
+
+On the runtime host, list the most recent events, oldest first:
+
+```bash
+sudo labctl events
+sudo labctl events --level warning --level bad --limit 50
+sudo labctl events --subject daily_orders --details
+```
+
+Each line is one JSON object. `--subject` takes a pipeline ID or source name.
+`--details` adds the check result or matched log record, which may contain
+pipeline data. See [levels](ARCHITECTURE.md#event-pool) for what each one means.
+An empty list does not prove health: use `sudo labctl status` to confirm that the
+engine is running and collecting.
+
 ## Investigate through chat
 
-On the runtime host, start the lab, then run `sudo labctl chat`. Try:
+This needs Hermes. On the runtime host, start the lab, then run `sudo labctl chat`. Try:
 
 > Find failed loads in the last two hours, inspect their S3 input and attempt
 > logs, and explain the failures with evidence.
@@ -223,14 +242,14 @@ On the **runtime host**, inspect worker and health logs:
 
 ```bash
 sudo journalctl -u hermes-lab-poller.service -n 50 --no-pager
-sudo journalctl -u hermes-lab-investigation.service -n 50 --no-pager
+sudo journalctl -u hermes-lab-pipeline-health.service -n 50 --no-pager
 sudo journalctl -u hermes-lab-health.service -n 20 --no-pager
 sudo systemctl list-timers 'hermes-lab-*' --all --no-pager
 ```
 
 Add `-f` to follow; Ctrl-C exits. Host journal entries use UTC time, level,
 and module; pipeline JSON logs retain `level`/`logger`.
-View findings:
+With Hermes enabled, follow `hermes-lab-investigation.service` and view findings:
 
 ```bash
 ls -lt /srv/hermes-lab/findings/reports/
@@ -239,25 +258,29 @@ tail -n 5 /srv/hermes-lab/findings/incidents.jsonl
 
 | Path on the runtime host | Contents |
 | --- | --- |
-| `/srv/hermes-lab/findings/incidents.sqlite3` | Incidents, progress, attempts; authoritative database |
+| `/var/lib/hermes-lab-observations/events.sqlite3` | Event pool |
+| `/var/lib/hermes-lab-observations/observations.sqlite3` | Collected evidence, coverage, positions |
+| `/var/lib/hermes-lab-observations/checks.sqlite3` | Delivery-check history |
+| `/var/lib/hermes-lab-observations/last-*.json` | Latest status of each engine job |
+| `/srv/hermes-lab/findings/incidents.sqlite3` | Hermes incidents, progress, attempts; authoritative database |
 | `/srv/hermes-lab/findings/incidents.jsonl` | Exported incidents/findings |
-| `/srv/hermes-lab/findings/reports/` | Completed reports |
+| `/srv/hermes-lab/findings/reports/` | Completed Hermes reports |
 | `/srv/hermes-lab/evidence/` | Evidence snapshots |
 
 Each worker's timer ticks 15 seconds after it finishes. Sources follow their
 YAML cadence; backlog/errors retry next collection tick. `last-poll.json` tracks
-collection; `last-investigation.json` tracks investigations and budget.
+collection; `findings/last-investigation.json` tracks investigations and budget.
 Hermes runs only for eligible incidents, up to three attempts per rolling hour.
 A running container may be idle. Emails contain completed investigations;
 CloudWatch health alarm emails are disabled.
 
-To pause investigations while collection continues, on the runtime host:
+To pause investigations while monitoring continues, on the runtime host:
 
 ```bash
 sudo systemctl stop hermes-lab-investigation.timer hermes-lab-investigation.service
 ```
 
-Incidents stay queued. Resume with
+Events stay in the pool for seven days. Resume with
 `sudo systemctl start hermes-lab-investigation.timer`. This pause ends at reboot;
 `labctl pause` persists for all workers. Health reports the stopped timer.
 
@@ -274,7 +297,8 @@ The collector CLI has no investigation or retry options.
 
 ## Agent report emails
 
-Set `alert_email` in your local machine's ignored agent `terraform.tfvars`,
+Emails contain Hermes reports, so they need Hermes. Monitoring events are not
+emailed. Set `alert_email` in your local machine's ignored agent `terraform.tfvars`,
 review/apply the plan, and [deploy](SETUP.md). Confirm a new SNS subscription
 by email; unchanged subscriptions are reused.
 
@@ -304,7 +328,7 @@ Already-sent reports are not requeued. Attempts and sanitized errors go in
 
 ## Configure the collector
 
-On the **runtime host**, edit the source catalog and consumer definitions:
+On the **runtime host**, edit the source catalog and log rules:
 
 ```bash
 sudoedit /srv/hermes-lab/observations.yaml
@@ -331,41 +355,38 @@ local paths:
 
 ```bash
 /srv/hermes-lab/collector-venv-py314/bin/python \
-  -m investigator.consumers.log_rules.preview \
+  -m monitor.log_rules.preview \
   --definition /srv/hermes-lab/log-rules.yaml \
   --source processor_logs --text /tmp/example-log-block.txt
 ```
 
 Preview returns matches and character spans without AWS or model calls.
-`findings/last-poll.json` reports source progress and collection errors;
-`findings/last-log-rules.json` reports consumer progress. Collection audit is
-`findings/collection-audit.jsonl`. Raw shared evidence and coverage are in
-`/var/lib/hermes-lab-observations/observations.sqlite3`, outside the agent.
-Rules replay saved evidence when their revision changes. Keep saved state private.
+`last-poll.json` reports source progress and collection errors;
+`last-log-rules.json` reports matching progress. These files,
+`collection-audit.jsonl`, and the databases live in
+`/var/lib/hermes-lab-observations/`, outside the agent. Changed rules replay saved
+evidence. Keep saved state private.
 
 ## Configure delivery expectations
 
-On the **runtime host**, edit pipeline expectations and their investigation
-context, then activate the same shared configuration graph:
+On the **runtime host**, edit pipeline expectations, then activate the same
+shared configuration graph:
 
 ```bash
 sudoedit /srv/hermes-lab/pipeline-health.yaml
 sudo labctl restart
-cat /srv/hermes-lab/findings/last-pipeline-health.json
+sudo cat /var/lib/hermes-lab-observations/last-pipeline-health.json
 ```
 
-Use `consumer.enabled` to control this consumer and subscriptions to request
-shared evidence. S3-only checks need no log subscription. See
+Use `consumer.enabled` to turn these checks on or off and subscriptions to
+request shared evidence. S3-only checks need no log subscription. See
 [expectation syntax](OBSERVATION_CONFIG.md#pipeline-delivery-expectations).
 Restart validates and compiles all three files before activating services;
 there is no AWS or model call during configuration. Finish active chat or
 investigation first, because restart revokes sessions.
 
-The scheduler stops with `labctl pause`. Disabled consumers perform no checks
-and add no collection requirements. The pipeline-health tool package must also
-be enabled for scheduled pipelines. Chat uses the same configured checks;
-private check history is in
-`/var/lib/hermes-lab-executor/pipeline-health.sqlite3`.
+Delivery checks stop with `labctl pause`. When disabled, they perform no checks
+and add no collection requirements.
 
 ### Configure the existing lab
 
@@ -417,9 +438,10 @@ and investigation instructions to your expectations. Configuration validation
 checks supported syntax and approved resources; it cannot verify that a naming
 convention matches your live producer.
 
-Copy that YAML privately to the runtime host, then use the configuration command
-above with `--source /path/to/pipeline-health.yaml`. Review/apply the agent plan
-and deploy current source first: trusted resource profiles come from its outputs.
+Review/apply the agent plan and deploy current source first: trusted resource
+profiles come from its outputs. Copy your YAML privately to
+`/srv/hermes-lab/pipeline-health.yaml` on the runtime host, then run
+`sudo labctl restart`.
 The anchor begins automatic coverage at the first verified occurrence. If the
 schedule is recreated or its timestamp format changes, update the definition
 from current records. A changed convention must not be diagnosed as missing data.
@@ -433,10 +455,10 @@ sudo labctl reset-collector --since now
 ```
 
 Reset reports its archive path under
-`/srv/hermes-lab/checkpoints/collector-reset-*/`. It archives findings, reports,
-queue, and shared observation database while retaining attempts/budgets, login,
-and pause choice. A running
-lab resumes with installed YAML.
+`/srv/hermes-lab/checkpoints/collector-reset-*/`. It archives collected evidence,
+events, and any Hermes findings, reports, and queue. It keeps delivery-check
+history, attempts/budgets, login, and pause choice. A running lab resumes with
+installed YAML.
 
 To install edited YAML and read the last fifteen minutes:
 

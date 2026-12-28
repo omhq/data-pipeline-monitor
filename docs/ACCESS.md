@@ -1,8 +1,10 @@
 # AWS access and tools
 
-Chat and automatic investigations use a host executor for bounded, read-only
-AWS access. Background collection uses separate deadlines and audit, sharing
-approved source reads between consumers. Trusted configuration selects an
+The monitoring engine and optional Hermes both have bounded, read-only AWS access.
+The engine reads approved logs, management events, and expected S3 keys directly,
+with its own deadlines and collection audit. Hermes chat and investigations go
+through a separate host executor. Most of this guide describes that executor,
+which exists only when Hermes is enabled. Trusted configuration selects an
 explicit AWS profile, EC2 instance credentials, or a private credential file.
 Any source can optionally assume a configured role. The shared `aws_access/`
 provider resolves credentials, freezes each AWS call environment, and verifies
@@ -15,9 +17,9 @@ the configured role before writing the runtime snapshot. AWS profile files and
 login caches stay on your local machine. Trusted services inside the host read
 the credential snapshot from
 `/run/hermes-lab-credentials/aws.json`; Hermes and its tools cannot read it.
-The snapshot is owned by root and readable by host group 1000. The collector
-retains that supplementary group while using the executor group to access
-the observation database; the executor also has snapshot access.
+The snapshot is owned by root and readable by host group 1000. The engine
+retains that supplementary group while using the executor group for its saved
+state; the executor also has snapshot access.
 Configuration pins the principal's stable AWS identifier. Refresh revalidates
 both source and final principals and retains authorization and budget history.
 A missing or expired file cannot fall back to instance metadata or a default
@@ -91,8 +93,8 @@ change package selection. Disabled tools are rejected before reserving budget.
 SQS/Lambda reads work in chat and run/log investigations. Pipeline-health
 investigations retain their configured delivery scope: exact evidence and
 supporting keys, plus approved logs from five minutes before delivery through
-five minutes after its deadline. Its host extension is installed explicitly;
-protected scheduler operations are never model tools.
+five minutes after its deadline. Its host extension is installed explicitly.
+Scheduled checks belong to the engine and are not reachable through the executor.
 
 ## Host tool organization
 
@@ -253,11 +255,13 @@ would require explicit action approval and durable outcome tracking.
 
 ## Shared observation access
 
-The collector writes `/var/lib/hermes-lab-observations/observations.sqlite3`;
-consumers read bounded batches with independent progress. The pipeline-health
-executor has read-only access; the model has no database mount. Expectations
-supply query source, correlation, and time window. Incomplete coverage stays unknown.
+The engine writes evidence, events, and check history under
+`/var/lib/hermes-lab-observations/`. The executor has read-only access to that
+directory; the model has no database mount. Expectations supply query source,
+correlation, and time window. Incomplete coverage stays unknown.
 
-`collection_log_groups` approves exact groups in the host account/region. Each
-log incident remains bound to its original group and window. CloudTrail uses
-the enabled package and exact resource allowlist, without data-event or archive access.
+The engine lists at most twenty S3 keys per check, for the exact expected key in
+an approved prefix, and never reads object contents. `collection_log_groups`
+approves exact groups in the host account/region, and `cloudtrail_resource_names`
+approves exact resources for management-event history, without data-event or
+archive access. Each log incident remains bound to its original group and window.

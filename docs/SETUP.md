@@ -8,10 +8,9 @@ profile, and an SSH key pair. Local runtime and test requirements are below.
 
 Install Docker Engine or Docker Desktop with Compose v2. Give Docker at least
 8 GiB of memory and 4 CPUs. The runtime host uses Amazon Linux 2023 with
-Python 3.14 and runs on your Docker host's native architecture. Docker selects
-the matching native variant of the same pinned Hermes image digest used on
-EC2. The first build and Hermes image download can take several minutes. No
-incoming ports are published.
+Python 3.14 and runs on your Docker host's native architecture. The first build
+can take several minutes. No incoming ports are published. With Hermes enabled,
+Docker also downloads the native variant of the pinned Hermes image used on EC2.
 
 The trusted host container runs systemd and its own Docker daemon, which requires
 privileged mode and a private cgroup namespace. It does not mount your local
@@ -19,8 +18,8 @@ machine's Docker socket. Hermes and its tools retain their existing container
 isolation, private network, resource limits, and blocked metadata access.
 
 You still need real, approved AWS evidence resources. S3, SQS, Lambda, and
-CloudWatch run in AWS. Local execution covers collection, consumers, the
-executor, investigations, chat, and configured report delivery. AWS Backup and
+CloudWatch run in AWS. Local execution covers collection, detection, and events,
+plus investigations, chat, and report delivery when Hermes is enabled. AWS Backup and
 the EC2 CloudWatch health metric apply only to EC2; local health is saved and
 logged inside the container.
 
@@ -36,8 +35,8 @@ cp runtime.example.yaml .local/runtime.yaml
 ```
 
 Edit `.local/runtime.yaml` with the approved account, region, bucket, and log
-groups. Optional tool allowlists follow the same rules as EC2; select matching
-packages in `investigator/runtime/config.yaml`. Credentials stay in your AWS
+groups. Leave `hermes_enabled: false` to run monitoring alone, or see
+[enabling Hermes](#enable-hermes). Credentials stay in your AWS
 profile. Leave `authentication: {}` to use that profile's permissions directly.
 If you want a separate IAM permission boundary, set
 `authentication.assume_role_arn` to an existing role that trusts your principal.
@@ -56,18 +55,18 @@ Wait for `Local host installed with the shared runtime services.`, then open
 another terminal on your local machine at the repository root:
 
 ```bash
-make login
 make status
+make events
 ```
 
-Press Ctrl+C in the `make up` terminal to stop the runtime host and its nested
-Hermes containers. Shutdown can take up to 90 seconds. Saved state stays in
+Press Ctrl+C in the `make up` terminal to stop the runtime host and any
+nested containers. Shutdown can take up to 90 seconds. Saved state stays in
 Docker volumes; run `make up` again to restart.
 
 For SSO, run `aws sso login --profile YOUR_PROFILE` first. `configure` uses AWS
 CLI on your local machine to export that explicit profile, including SSO or
 `credential_process` authentication. A disposable setup container validates the
-resource configuration and tool selection, verifies the account and principal,
+resource configuration and any tool selection, verifies the account and principal,
 and optionally assumes your configured role. It writes approved configuration
 and a credential snapshot to ignored `.local/docker/` with private file
 permissions. Temporary input files are removed when the command exits.
@@ -96,9 +95,29 @@ approved account and region, and the selected profile needs publish permission.
 Configuration errors report safe categories; credentials and provider error
 bodies stay private.
 
-`make login` authenticates this local Hermes installation. Complete its device
-login independently from EC2. For daily controls and credential refresh, see
+For daily controls and credential refresh, see
 [local operations](OPERATIONS.md#local-container-controls).
+
+### Enable Hermes
+
+Hermes is optional and off by default. To add investigations and chat:
+
+1. Set `hermes_enabled: true` in `.local/runtime.yaml`. For EC2, set
+   `hermes_enabled = true` in the agent `terraform.tfvars`, then review and apply
+   the plan.
+2. Choose [tool packages](ACCESS.md#tool-packages) in
+   `investigator/runtime/config.yaml`. Optional tools need matching allowlists.
+3. Activate the change. Locally, run `make configure AWS_PROFILE=YOUR_PROFILE` and
+   `make up`. For EC2, [deploy the runtime](#deploy-the-runtime).
+4. Authenticate once. Locally, run `make login` while the runtime is up. On EC2,
+   use the login step in [the deployment section](#deploy-the-runtime). The two
+   logins are independent.
+
+Hermes starts with warning and bad events from the preceding 24 hours. To turn
+it off, set the flag to false and activate again. Monitoring continues, and
+Hermes findings, login, and attempt history stay on disk.
+
+### Tests and checks
 
 For tests and formatting checks, Docker alone is enough:
 
@@ -176,9 +195,11 @@ Configure the agent:
 | `sqs_queue_arns` | Optional exact queue ARNs for `hermes-sqs` |
 | `lambda_function_arns` | Optional unqualified function ARNs for `hermes-lambda` |
 | `lambda_event_source_mappings` | Optional UUID-to-function/queue bindings for mapping reads |
-| `alert_email` | Optional report recipient |
+| `cloudtrail_resource_names` | Optional exact resource names for CloudTrail collection |
+| `hermes_enabled` | Set true to install [optional Hermes](#enable-hermes); default false |
+| `alert_email` | Optional Hermes report recipient |
 
-For the optional SQS and Lambda packages, copy queue/function ARNs and mapping
+For the optional Hermes SQS and Lambda packages, copy queue/function ARNs and mapping
 UUIDs from the pipeline Terraform output into your ignored agent
 `terraform.tfvars`. The output includes `queue_arn`, `dead_letter_arn`,
 `function_arn`, `producer_function_arn`, and `event_source_mapping_id`.
@@ -220,17 +241,16 @@ terraform -chdir=infra/aws-agent apply agent.tfplan
 
 ## Deploy the runtime
 
-The pipeline-health capability is enabled in the agent tool configuration.
-Full deployment installs its host implementation, Hermes adapter, investigation
-skill, and scheduled runner. Its initial YAML has no expectations; configure
-the delivery schedule and output convention using the
+Deployment installs the monitoring engine and, when `hermes_enabled` is true,
+Hermes with its executor and tools. The initial delivery YAML has no
+expectations; configure the schedule and output convention using the
 [operations guide](OPERATIONS.md#configure-delivery-expectations).
 
 Installation accepts only the current database and configuration formats.
 For breaking changes, discard the affected lab data and recreate it with the
 current release. See [fresh lab state](RECOVERY.md#breaking-format-changes).
 
-Choose [tool packages](ACCESS.md#tool-packages) in
+With Hermes enabled, choose [tool packages](ACCESS.md#tool-packages) in
 `investigator/runtime/config.yaml` before planning the agent root. Deployment
 rejects selections that differ from saved Terraform outputs before uploading.
 
@@ -265,38 +285,48 @@ Deployment/recovery read only agent Terraform state. Deployment uses its saved
 SSH destination; review a refresh-only plan if stale. Without `--activate`,
 source is staged only. Activation:
 
-- Pulls the pinned image (15-minute limit) and verifies Python (30-second probe).
-- Builds tools, checkpoints state, and installs the executor and separate timers.
-- Generates a read-only package manifest for model-side YAML toolset selection.
+- Validates your YAML, checkpoints state, and installs the monitoring timers.
+- With Hermes enabled, pulls the pinned image (15-minute limit), verifies its
+  Python (30-second probe), builds tools, installs the executor and agent
+  services, and generates a read-only package manifest for toolset selection.
+- With Hermes disabled, removes the agent services and keeps their saved state.
 - Preserves pause choice, authentication, and findings.
 - Rejects unsupported incident and notification database formats before
   services stop. Recreate affected lab state before activation.
 
-The release includes `observations`, `collector`, `incidents`, `investigator` (including its
-capabilities), and `tool_boundary`.
-Investigation uses host Python 3.14 and the standard library.
-Collection runs `python -m collector.poll` in
-`/srv/hermes-lab/collector-venv-py314`, with pinned PyYAML. Separate log-rule consumption runs in the same environment.
-Its independent allowlist is `/etc/hermes-lab/executor.json`.
+The release includes `observations`, `collector`, `monitor`, `incidents`,
+`investigator` (including its capabilities), and `tool_boundary`.
+Collection, log rules, and delivery checks run in
+`/srv/hermes-lab/collector-venv-py314`, with pinned PyYAML. Their approved
+resources are in `/etc/hermes-lab/runtime.json`. Hermes investigation uses host
+Python 3.14 and the standard library; its executor has an independent allowlist
+in `/etc/hermes-lab/executor.json`.
 
-First installation supplies the source catalog, log-rule consumer, and empty
-pipeline-health consumer templates from `investigator/runtime/`. The compiler
+First installation supplies the source catalog, log rules, and empty delivery
+expectations from `monitor/templates/`. The compiler
 validates their subscriptions and installs a shared collection plan. Later
 activations preserve your YAML. The current formats are catalog version 2,
 log-rule version 1, and pipeline-health version 4.
 
-The collector owns `/var/lib/hermes-lab-observations/observations.sqlite3`.
-The directory is owned by `ec2-user`, grouped to `hermes-lab-executor`, with
-permissions `0750`; the database uses `0640`. The executor can query evidence
-without writing it. Consumers publish incidents to `findings/incidents.sqlite3`.
-An independent timer runs each built-in consumer. No pipeline code change or
-new dependency is required. Add approved CloudWatch groups through the optional
+The engine owns `/var/lib/hermes-lab-observations/`. The directory is owned by
+`ec2-user`, grouped to `hermes-lab-executor`, with permissions `0750`; its
+databases use `0640`. The optional executor can query them without writing. An
+independent timer runs each engine job. No pipeline code change or new
+dependency is required. Add approved CloudWatch groups through the optional
 `collection_log_groups` Terraform input before declaring those catalog sources;
-review the IAM plan before applying it. CloudTrail collection requires the
-existing enabled CloudTrail package and explicit resource names.
+review the IAM plan before applying it. CloudTrail collection needs
+explicit `cloudtrail_resource_names`. While the `hermes-cloudtrail` package is
+enabled, its names in the agent YAML apply to both.
 Lambda uses Python 3.14 too; image changes verify Python before services stop.
 
-On a fresh runtime host, log in to Hermes:
+On a fresh runtime host, start monitoring:
+
+```bash
+sudo labctl start
+sudo labctl status
+```
+
+With Hermes enabled, log in before starting:
 
 ```bash
 image=$(cat /srv/hermes-lab/code/investigator/runtime/image.txt)
@@ -344,8 +374,8 @@ python3.14 -m investigator.runtime.verify_investigator_access live \
 These use the host role, sample at most 1 KiB/prefix, test allowed/denied reads,
 and never print credentials.
 
-Full activation includes the executor. For a separate update or isolated plugin
-check, run on your local machine:
+With Hermes enabled, full activation includes the executor. For a separate update or isolated plugin
+check of an installed Hermes runtime, run on your local machine:
 
 ```bash
 python3.14 -m investigator.runtime.deploy_executor \

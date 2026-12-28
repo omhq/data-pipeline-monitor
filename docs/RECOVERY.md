@@ -12,9 +12,9 @@ The Compose project keeps separate volumes for `/srv/hermes-lab`, collected
 observations, executor state, and nested Docker images. `make up` rebuilds the
 source image and reuses those volumes.
 
-Use `labctl checkpoint` inside `make shell` for a consistent checkpoint of
-Hermes, findings, and collected observations. Preserve executor history
-separately while its service is stopped, as described below. Copy backups off
+Use `labctl checkpoint` inside `make shell` for a consistent checkpoint of your
+YAML, collected evidence, events, delivery-check history, and any Hermes state.
+Copy backups off
 Docker's storage before removing volumes. AWS Backup protects the EC2 host only.
 Deleting local volumes discards authentication and investigation budget history.
 
@@ -29,17 +29,18 @@ intentional principal or resource policy change; saved budget history remains.
 ## Process interruption and reboot
 
 An enabled `hermes-lab.target` and `/srv/hermes-lab/ops/enabled` resume work after
-reboot. `labctl pause` clears that intent. Collection and consumers resume from
-their own committed positions. Interrupted investigation attempts stay charged;
+reboot, along with `hermes-lab-agent.target` when Hermes is enabled. `labctl pause`
+clears that intent. Every job resumes from its own committed position. Interrupted investigation attempts stay charged;
 a new authorized session can retry after the ten-minute claim lease expires.
 
 | Saved state | Location |
 | --- | --- |
-| Queue, definitions, findings, attempts | `/srv/hermes-lab/findings/incidents.sqlite3` |
-| Collected events, coverage, positions | `/var/lib/hermes-lab-observations/observations.sqlite3` |
-| Pipeline-health history and outbox | `/var/lib/hermes-lab-executor/pipeline-health.sqlite3` |
-| Chat/authentication | `/srv/hermes-lab/hermes/` |
-| Report delivery | `/srv/hermes-lab/findings/notifications.sqlite3` |
+| Collected evidence, coverage, positions | `/var/lib/hermes-lab-observations/observations.sqlite3` |
+| Event pool | `/var/lib/hermes-lab-observations/events.sqlite3` |
+| Delivery-check history | `/var/lib/hermes-lab-observations/checks.sqlite3` |
+| Hermes queue, definitions, findings, attempts | `/srv/hermes-lab/findings/incidents.sqlite3` |
+| Hermes chat/authentication | `/srv/hermes-lab/hermes/` |
+| Hermes report delivery | `/srv/hermes-lab/findings/notifications.sqlite3` |
 
 Keep SQLite journals with their databases. Pause writers and use checkpoints
 for consistent offline copies; local checkpoints do not protect against volume
@@ -81,13 +82,11 @@ sudo labctl status
 ```
 
 `restore-files` checks databases and checkpoints current state before restoring
-Hermes, incidents, shared observations, and registered operator YAML. Current
-runtime/access policy stays authoritative; older formats are rejected.
-
-Pipeline-health history needs a separate copy from the recovered volume while
-the executor and pipeline-health service are stopped. Keep owner `hermes-lab-executor`
-and private permissions, then recompile the intended expectation YAML before
-restarting. Without this history, earlier observations remain unavailable.
+operator YAML, collected evidence, events, and delivery-check history. With Hermes
+enabled it also requires and restores `hermes/` and `findings/`. Databases missing
+from the source are cleared. Current runtime/access policy stays authoritative;
+older formats are rejected. Hermes rereads the last 24 hours of a restored event
+pool; incidents it already completed stay completed.
 
 Restore report-delivery attempts with findings. Older backups may resend reports
 accepted afterward; pending messages never redirect to a changed topic. Rotated
@@ -102,7 +101,7 @@ use [collector reset](OPERATIONS.md#restart-collection-from-a-new-point).
 
 Pause the lab, finish chat, and stop the executor before discarding affected
 state. Remove databases with their journals only after writers stop. Treat
-incident, observation, pipeline-health, and notification references as related;
+incident, evidence, event, delivery-check, and notification references as related;
 removing incident attempt history resets investigation budgets.
 
 Recreate affected YAML in the current format and [deploy/activate](SETUP.md#deploy-the-runtime).
@@ -111,7 +110,7 @@ and infrastructure state outside this reset.
 
 ## Image upgrades and rollback
 
-On the runtime host, choose a reviewed official digest:
+These commands need Hermes. On the runtime host, choose a reviewed official digest:
 
 ```bash
 sudo labctl upgrade --image nousresearch/hermes-agent@sha256:REVIEWED_DIGEST
