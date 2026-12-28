@@ -24,7 +24,9 @@ from .support import CONFIG, FakeReader, documented_definitions, listing
 KEY = "output/orders/2026-10-30.json"
 
 
-class DeliveryCheckTests(unittest.TestCase):
+class EngineCase(unittest.TestCase):
+    """Runs the scheduled job against in-memory evidence."""
+
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -69,6 +71,8 @@ class DeliveryCheckTests(unittest.TestCase):
             item.event for item in pool.read_after(self.events, 0, 0, 1000)
         ]
 
+
+class DeliveryCheckTests(EngineCase):
     def test_deadline_must_pass_before_evidence_is_read(self) -> None:
         self.now -= 15 * 60
         self.assertEqual(self.check()["status"], "pending")
@@ -322,6 +326,29 @@ class HostReaderTests(unittest.TestCase):
 
         with self.assertRaisesRegex(EvidenceUnavailable, "access_denied"):
             reader.list_objects(CONFIG["bucket"], KEY)
+
+    def test_downloads_are_bounded_and_failures_are_unavailable(self) -> None:
+        def download(*call: Any) -> dict[str, Any]:
+            Path(call[2][-1]).write_bytes(b"12345")
+            return {"ContentLength": 5}
+
+        client = Mock()
+        client.identity.account_id = CONFIG["account_id"]
+        client.call.side_effect = download
+        reader = HostReader(client, Path("unused"), Deadline(5))
+        self.assertEqual(reader.read_object("bucket", KEY, 5), b"12345")
+        service, operation, arguments = client.call.call_args.args[:3]
+        self.assertEqual((service, operation), ("s3api", "get-object"))
+        self.assertIn("--expected-bucket-owner", arguments)
+        self.assertFalse(Path(arguments[-1]).exists())
+
+        with self.assertRaisesRegex(EvidenceUnavailable, "too_large"):
+            reader.read_object("bucket", KEY, 4)
+
+        client.call.side_effect = CollectionError("access_denied")
+
+        with self.assertRaisesRegex(EvidenceUnavailable, "access_denied"):
+            reader.read_object("bucket", KEY, 5)
 
 
 if __name__ == "__main__":

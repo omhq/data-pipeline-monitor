@@ -4,9 +4,9 @@ Pipeline Monitor watches your data pipelines and tells you when something looks
 wrong. You describe a healthy pipeline in YAML. It checks your logs and files on
 AWS and records what it finds:
 
-- **good**: the data arrived
+- **good**: the data arrived and looks right
 - **warning**: something looks off, or could not be checked
-- **bad**: data is missing, or a log shows a failure
+- **bad**: data is missing or wrong, or a log shows a failure
 
 You don't need to change your pipelines.
 

@@ -89,15 +89,74 @@ You can also add these to a log:
 | What happened | Event |
 | --- | --- |
 | The data is there | good |
-| The data arrived after a bad event | good, marked as late |
+| The data arrived, or was fixed, after a bad event | good, marked as recovered |
 | It could not be checked | warning |
+| The row count is allowed but unusual | warning |
 | The data is missing after the deadline | bad |
+| The contents break your rules | bad |
 
-A good event means the file exists. It does not mean the contents are correct.
-Row counts, freshness, and schema checks are not available yet.
+Unless you add the rules below, a good event only means the file exists.
 
 Checks cover the last 24 hours. Missing files are checked again about once a
-minute until they arrive.
+minute until they arrive. Files with a content problem are checked again about
+every ten minutes, in case you replace them.
+
+### Check what is inside
+
+Add `rows`, `fields`, or both to a file:
+
+```yaml
+expect:
+  output_arrived:
+    folder: pipeline_output
+    file: "orders/{delivery_id}.json"
+    rows:
+      at_least: 100
+      usual:
+        between: [900, 1100]
+    fields:
+      order_id: text
+      ordered_at: timestamp
+      amount:
+        type: number
+        allow_bad: 1%
+      coupon:
+        type: text
+        optional: true
+```
+
+In plain words: fewer than 100 rows is bad. 100 or more is allowed, but anything
+outside 900 to 1,100 gives a warning. Every row needs an order ID, a time, and an
+amount, but up to 1% of the amounts can be wrong. The coupon can be left out.
+
+**Rows.** Use whichever fits, or combine a lower and an upper limit:
+
+| Setting | Example |
+| --- | --- |
+| `equals` | `equals: 24` |
+| `more_than`, `less_than` | `more_than: 0` |
+| `at_least`, `at_most` | `at_most: 5000` |
+| `between` | `between: [900, 1100]`, including both ends |
+| `usual` | Any of the above. Outside it is a warning, not bad |
+
+If you only set `fields`, an empty file is still bad. To allow empty files, add
+`rows: {at_least: 0}`.
+
+**Fields.** Each field must be in every row, with a value of the right type:
+`text`, `number`, `whole_number`, `boolean`, `date` (`2026-10-30`), `timestamp`
+(`2026-10-30T09:00:00Z`), or `any`.
+
+- `optional: true` means it can be missing or empty. If it is there, the type must
+  still match.
+- `allow_bad` is how many bad rows are fine: a number like `5`, or a share like `1%`.
+
+**Files.** It reads `.json` (a list of records), `.jsonl` or `.ndjson` (one record
+per line), and `.csv` (with a header row), up to 20 MB. For other file endings, add
+`format: json`, `json_lines`, or `csv`. Compressed and Parquet files are not
+supported yet.
+
+Events show counts, field names, and the first bad row number. They never include
+your data.
 
 ### Every-minute example
 

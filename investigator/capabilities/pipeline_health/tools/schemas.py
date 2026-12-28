@@ -23,8 +23,10 @@ CHECK_PIPELINE_EXPECTATIONS = {
     "name": "check_pipeline_expectations",
     "description": (
         "Check one authorized pipeline delivery. Returns pending, pass, fail, "
-        "or unknown with evidence. Presence does not establish valid content "
-        "or timely arrival. Failed or incomplete reads cannot prove absence."
+        "or unknown with evidence. Row and field rules are not run here; "
+        "read them from the check history. Presence does not establish valid "
+        "content or timely arrival. Failed or incomplete reads cannot prove "
+        "absence."
     ),
     "parameters": {
         "type": "object",

@@ -4,6 +4,7 @@ from typing import Any
 
 from .adapters import ADAPTERS
 from .checks import CHECKS
+from .checks import content as content_check
 from .definition import Definition, Expectation, Pipeline, bind
 from .evidence import EvidenceReader, Observation, Target
 from .presentation import describe_observation
@@ -138,6 +139,7 @@ class DeliveryChecks:
         """Evaluate current evidence without changing any saved state."""
         target = self.target(pipeline, expectation, occurrence)
         deadline = pipeline.deadline(occurrence)
+        finding = None
 
         if now < deadline:
             observation = Observation(
@@ -156,6 +158,11 @@ class DeliveryChecks:
                 now=now * 1000,
             )
             status, reason = CHECKS[expectation.check].evaluate(observation)
+
+            if status == "pass" and expectation.content is not None:
+                status, reason, finding = content_check.evaluate(
+                    target, observation, expectation.content, reader
+                )
 
         result: dict[str, Any] = {
             "observation_id": uuid.uuid4().hex,
@@ -180,4 +187,9 @@ class DeliveryChecks:
             },
             "limitation": observation.limitation,
         }
+
+        if finding is not None:
+            result["content"] = finding.describe()
+            result["limitation"] = content_check.LIMITATION
+
         return describe_observation(result)

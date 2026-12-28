@@ -1,3 +1,4 @@
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -45,3 +46,33 @@ class HostReader(EvidenceReader):
             )
         except CollectionError as error:
             raise EvidenceUnavailable(error.code) from None
+
+    def read_object(self, bucket: str, key: str, max_bytes: int) -> bytes:
+        with tempfile.TemporaryDirectory() as directory:
+            body = Path(directory) / "object"
+
+            try:
+                self.client.call(
+                    "s3api",
+                    "get-object",
+                    [
+                        "--bucket",
+                        bucket,
+                        "--key",
+                        key,
+                        "--expected-bucket-owner",
+                        self.client.identity.account_id,
+                        str(body),
+                    ],
+                    self.deadline,
+                )
+
+                # The object may have grown since it was listed.
+                if body.stat().st_size > max_bytes:
+                    raise EvidenceUnavailable("object_too_large")
+
+                return body.read_bytes()
+            except CollectionError as error:
+                raise EvidenceUnavailable(error.code) from None
+            except OSError:
+                raise EvidenceUnavailable("object_read_failed") from None

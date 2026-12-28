@@ -16,6 +16,13 @@ only. It cannot establish content validity, a complete load, or arrival before
 the deadline. The deadline comes from the configured schedule and
 grace period. A failed or incomplete listing means unknown, not missing output.
 
+An object_content check also tests the configured row counts and field rules.
+Read its content section for row counts, problems, and affected fields. Contents
+are tested only by the scheduled monitor, so use get_pipeline_check_history. A
+current check in this session returns unknown for a file that is present; that is
+a limit of the session, not new evidence about the data. A pass covers only the
+configured rules.
+
 An event_observed check looks for the configured JSON fields and delivery ID
 in shared collected evidence during the delivery window. A found event proves
 that log event was observed; it does not prove correct processing or message
