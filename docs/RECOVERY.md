@@ -1,66 +1,48 @@
-# Recovery
+# Backup and recovery
 
-Run commands from your local machine at the repository root unless marked for
-the runtime host. Normal restarts preserve saved state; deployment does not
-convert old formats.
+Restarting or updating keeps your data. Use this guide to back up, restore, or go
+back to an older Hermes version.
 
-## Local container saved state
+## Save a copy
 
-On your local machine, `make stop` pauses writers. Ctrl+C in the `make up`
-terminal or `make down` stops the runtime host without deleting any volumes.
-The Compose project keeps separate volumes for `/srv/hermes-lab`, collected
-observations, executor state, and nested Docker images. `make up` rebuilds the
-source image and reuses those volumes.
+On the runtime host:
 
-Use `labctl checkpoint` inside `make shell` for a consistent checkpoint of
-Hermes, findings, and collected observations. Preserve executor history
-separately while its service is stopped, as described below. Copy backups off
-Docker's storage before removing volumes. AWS Backup protects the EC2 host only.
-Deleting local volumes discards authentication and investigation budget history.
+```bash
+sudo labctl checkpoint
+```
 
-Local AWS credentials remain in ignored `.local/docker/` and are copied into
-the host container's temporary `/run/hermes-lab-credentials/aws.json` file.
-Refresh them with `make credentials AWS_PROFILE=YOUR_PROFILE` after expiry.
-Recreating a container
-does not renew credentials or authorization. Refresh accepts only the configured
-account and principal. Use `make configure` followed by `make up` for an
-intentional principal or resource policy change; saved budget history remains.
+This saves your YAML, logs, events, and any Hermes data in
+`/srv/hermes-lab/checkpoints/`. The copy is on the same disk, so move it somewhere
+else to protect against losing the machine. It can contain sign-in details and
+pipeline data, so keep it private.
 
-## Process interruption and reboot
+For local use, run it inside `make shell`. Your data is in Docker volumes.
+`make down` keeps them. Deleting the volumes deletes your data.
 
-An enabled `hermes-lab.target` and `/srv/hermes-lab/ops/enabled` resume work after
-reboot. `labctl pause` clears that intent. Collection and consumers resume from
-their own committed positions. Interrupted investigation attempts stay charged;
-a new authorized session can retry after the ten-minute claim lease expires.
+## EC2 backups
 
-| Saved state | Location |
-| --- | --- |
-| Queue, definitions, findings, attempts | `/srv/hermes-lab/findings/incidents.sqlite3` |
-| Collected events, coverage, positions | `/var/lib/hermes-lab-observations/observations.sqlite3` |
-| Pipeline-health history and outbox | `/var/lib/hermes-lab-executor/pipeline-health.sqlite3` |
-| Chat/authentication | `/srv/hermes-lab/hermes/` |
-| Report delivery | `/srv/hermes-lab/findings/notifications.sqlite3` |
-
-Keep SQLite journals with their databases. Pause writers and use checkpoints
-for consistent offline copies; local checkpoints do not protect against volume
-loss. Saved observations never restore expired access.
-
-## Backups
-
-AWS Backup snapshots encrypted root storage daily at **02:00 UTC**, retaining
-seven days. Snapshots include credentials and findings; protect access and back
-up Terraform state separately. On your local machine:
+AWS backs up the server every day at 02:00 UTC and keeps seven days. To make one
+now, run on your local machine:
 
 ```bash
 python3.14 -m investigator.runtime.recovery backup --profile YOUR_PROFILE
-python3.14 -m investigator.runtime.recovery backup-status --profile YOUR_PROFILE \
-  --job-id BACKUP_JOB_ID
 python3.14 -m investigator.runtime.recovery list --profile YOUR_PROFILE
 ```
 
 ## Restore
 
-On your local machine, create a recovery volume in the lab's availability zone:
+From a checkpoint, on the runtime host:
+
+```bash
+sudo labctl pause
+sudo labctl restore-files --source /srv/hermes-lab/checkpoints/CHECKPOINT
+sudo labctl start
+sudo labctl status
+```
+
+Your current data is saved as a new checkpoint first.
+
+From an EC2 backup, first create a disk on your local machine:
 
 ```bash
 python3.14 -m investigator.runtime.recovery restore-volume --profile YOUR_PROFILE \
@@ -69,66 +51,36 @@ python3.14 -m investigator.runtime.recovery restore-status --profile YOUR_PROFIL
   --job-id RESTORE_JOB_ID
 ```
 
-Attach the volume, identify it by volume ID, and mount its root partition.
-Use `ro,nouuid,norecovery` for a read-only XFS rehearsal; replay journals only on
-the recovery volume. On the intended runtime host:
+Attach the disk to the server and mount it at `/mnt/recovered`. Then use the same
+steps with `--source /mnt/recovered/srv/hermes-lab`.
 
-```bash
-sudo labctl pause
-sudo labctl restore-files --source /mnt/recovered/srv/hermes-lab
-sudo labctl start
-sudo labctl status
-```
+Hermes may ask you to log in again. Restoring an old backup can also resend some
+report emails.
 
-`restore-files` checks databases and checkpoints current state before restoring
-Hermes, incidents, shared observations, and registered operator YAML. Current
-runtime/access policy stays authoritative; older formats are rejected.
+## When the data format changes
 
-Pipeline-health history needs a separate copy from the recovered volume while
-the executor and pipeline-health service are stopped. Keep owner `hermes-lab-executor`
-and private permissions, then recompile the intended expectation YAML before
-restarting. Without this history, earlier observations remain unavailable.
+This project is young, and new versions may not read old data. If an update says
+the format is not supported:
 
-Restore report-delivery attempts with findings. Older backups may resend reports
-accepted afterward; pending messages never redirect to a changed topic. Rotated
-OAuth may need `sudo labctl login`; use one controller per token family.
+1. Run `sudo labctl checkpoint`, then `sudo labctl pause`.
+2. Move the affected database out of its folder.
+3. Update your YAML to the [current format](OBSERVATION_CONFIG.md) and install again.
 
-Before retiring the old host, verify database integrity, an investigation, health,
-and backup completion. Remove recovery volumes afterward. Replacement or destroy
-may delete the root disk. For a fresh reading position while keeping budgets,
-use [collector reset](OPERATIONS.md#restart-collection-from-a-new-point).
+| Data | Location |
+| --- | --- |
+| Logs, events, and checks | `/var/lib/hermes-lab-observations/` |
+| Hermes findings and emails | `/srv/hermes-lab/findings/` |
+| Hermes login and chats | `/srv/hermes-lab/hermes/` |
 
-## Breaking format changes
+Removing the Hermes findings also resets its investigation limits.
 
-Pause the lab, finish chat, and stop the executor before discarding affected
-state. Remove databases with their journals only after writers stop. Treat
-incident, observation, pipeline-health, and notification references as related;
-removing incident attempt history resets investigation budgets.
+## Change the Hermes version
 
-Recreate affected YAML in the current format and [deploy/activate](SETUP.md#deploy-the-runtime).
-Owning packages initialize empty databases. Keep OAuth, credentials, SSH keys,
-and infrastructure state outside this reset.
-
-## Image upgrades and rollback
-
-On the runtime host, choose a reviewed official digest:
+On the runtime host, use an official image you have reviewed:
 
 ```bash
 sudo labctl upgrade --image nousresearch/hermes-agent@sha256:REVIEWED_DIGEST
-sudo labctl rollback
 ```
 
-Upgrade pauses, checkpoints, and waits for readiness, restoring the previous
-image on failure. Rollback changes the image without replaying OAuth or
-converting saved data. The image must support the current state format; test
-an investigation afterward.
-
-`sudo labctl checkpoint` makes an offline local copy and restores your pause
-choice. Keep it until an off-host recovery point is confirmed.
-
-## Replace or rename a deployment
-
-Use separate Terraform states and keep new generation disabled. Pause the old
-generator/controller before transferring history/authentication over verified
-SSH. Confirm source history, SNS, an investigation, and a fresh backup before
-retiring originals. Review replacements caused by renames or bootstrap edits.
+If it doesn't start, the old version comes back automatically. To go back
+yourself, run `sudo labctl rollback`.

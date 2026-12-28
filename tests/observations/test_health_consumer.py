@@ -42,9 +42,7 @@ class HealthConsumerTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         guide = (ROOT / "docs/OBSERVATION_CONFIG.md").read_text()
-        section = guide.split("### Expected events from shared collection", 1)[
-            1
-        ]
+        section = guide.split("### Expected log events", 1)[1]
         block = re.search(r"```yaml\n(.*?)\n```", section, re.S)
         assert block is not None
         self.definition = yaml.safe_load(block[1])

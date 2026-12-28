@@ -32,12 +32,23 @@ CONFIG: dict[str, Any] = {
 
 
 def documented_definitions() -> list[dict[str, Any]]:
+    """Load the guide's examples with context for tests that read it."""
     guide = (ROOT / "docs/OBSERVATION_CONFIG.md").read_text()
-    section = guide.split("## Pipeline delivery expectations", 1)[1]
-    return [
+    section = guide.split("## Expected deliveries", 1)[1]
+    section = section.split("\n## ", 1)[0]
+    definitions = [
         yaml.safe_load(block)
         for block in re.findall(r"```yaml\n(.*?)\n```", section, re.S)
     ]
+
+    for definition in definitions:
+        for identifier, pipeline in definition["pipelines"].items():
+            pipeline["investigation"] = {
+                "objective": f"Explain the missing {identifier} delivery.",
+                "instructions": f"Compare {identifier} with its last run.",
+            }
+
+    return definitions
 
 
 def listing(
