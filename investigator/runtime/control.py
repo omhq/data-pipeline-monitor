@@ -14,7 +14,7 @@ from typing import Any
 
 from incidents.queue import budget_status
 from monitor import pool, state
-from monitor.configurations import CONFIGURATIONS
+from monitor.configurations import YAML_FILENAME
 from observations.console import configure_logging, write_json
 
 from . import monitor_state
@@ -73,7 +73,7 @@ def pause() -> None:
     )
 
 
-def configure_collector(observations: Path | None = None) -> None:
+def configure_collector(pipelines: Path | None = None) -> None:
     """Install a runtime-supplied YAML with the collector's isolated parser."""
     arguments = [
         str(ROOT / "collector-venv-py314/bin/python"),
@@ -87,14 +87,14 @@ def configure_collector(observations: Path | None = None) -> None:
         "/etc/hermes-lab",
     ]
 
-    if observations is not None:
-        arguments.extend(["--catalog", str(observations)])
+    if pipelines is not None:
+        arguments.extend(["--pipelines", str(pipelines)])
 
     run(*arguments, cwd=ROOT / "code")
 
 
-def start(observations: Path | None = None) -> None:
-    configure_collector(observations)
+def start(pipelines: Path | None = None) -> None:
+    configure_collector(pipelines)
     start_services()
 
 
@@ -150,10 +150,7 @@ def status() -> None:
     write_json(
         {
             "mode": "running" if (OPS / "enabled").exists() else "paused",
-            "configuration": {
-                entry.identifier: str(ROOT / entry.yaml_filename)
-                for entry in CONFIGURATIONS.entries
-            },
+            "configuration": str(ROOT / YAML_FILENAME),
             "monitor_state": str(state.DIRECTORY),
             "events_last_24h": recent_events(),
             "hermes": agent_status(),
@@ -275,10 +272,7 @@ def restore_files(source: str | Path) -> None:
                 "Restore source must contain hermes/ and findings/"
             )
 
-    if not any(
-        (source / filename).is_file()
-        for filename in CONFIGURATIONS.yaml_filenames
-    ):
+    if not (source / YAML_FILENAME).is_file():
         raise SystemExit("Restore source has no monitoring configuration")
 
     stage = ROOT / (".restore-" + str(time.time_ns()))
@@ -437,7 +431,7 @@ def main() -> None:
         "--source", help="Mounted backup's srv/hermes-lab directory"
     )
     parser.add_argument(
-        "--observations",
+        "--pipelines",
         type=Path,
         help="YAML for start, restart, or reset-collector",
     )
@@ -447,14 +441,12 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if args.observations is not None and args.action not in (
+    if args.pipelines is not None and args.action not in (
         "start",
         "restart",
         "reset-collector",
     ):
-        parser.error(
-            "--observations requires start, restart, or reset-collector"
-        )
+        parser.error("--pipelines requires start, restart, or reset-collector")
     if args.since is not None and args.action != "reset-collector":
         parser.error("--since is supported only for reset-collector")
 
@@ -469,12 +461,12 @@ def main() -> None:
     if args.action in ("pause", "stop"):
         pause()
     elif args.action == "start":
-        start(args.observations)
+        start(args.pipelines)
     elif args.action == "status":
         status()
     elif args.action == "restart":
         # Reject an invalid replacement before interrupting the live runtime.
-        configure_collector(args.observations)
+        configure_collector(args.pipelines)
         pause()
         start_services()
     elif args.action == "reset-collector":
@@ -486,8 +478,8 @@ def main() -> None:
             args.since if args.since is not None else "now",
         ]
 
-        if args.observations is not None:
-            arguments.extend(["--observations", str(args.observations)])
+        if args.pipelines is not None:
+            arguments.extend(["--pipelines", str(args.pipelines)])
 
         result = run(*arguments, cwd=ROOT / "code", check=False)
 

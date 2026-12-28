@@ -7,6 +7,7 @@ from observations.configuration import fingerprint
 from observations.delivery import read_batch
 from observations.subscriptions import Subscription, bindings, manifest
 
+from .definition import flatten
 from .detection import detect
 from .matching import MAX_BATCH_BYTES, Matcher
 
@@ -32,11 +33,17 @@ def consume(
         }
 
     source_bindings = bindings(consumer, plan)
+    configured = flatten(definition)
+    investigations = {
+        identifier: pipeline["investigation"]
+        for identifier, pipeline in definition["pipelines"].items()
+        if "investigation" in pipeline
+    }
 
     revision = fingerprint(
         {
             "id": consumer.identifier,
-            "rules": definition["rules"],
+            "rules": configured,
             "sources": source_bindings,
         }
     )
@@ -55,8 +62,8 @@ def consume(
         lookback = max(item.lookback for item in requests)
         rules = {
             identifier: rule
-            for identifier, rule in definition["rules"].items()
-            if rule["source"] in aliases
+            for identifier, rule in configured.items()
+            if rule["log"] in aliases
         }
         source = plan["feeds"][source_key]["source"]
         state = observations.execute(
@@ -131,17 +138,17 @@ def consume(
 
                     with events:
                         detected = [
-                            detect(
+                            event
+                            for record, matched in zip(records, matches)
+                            for event in detect(
                                 subscription.source,
                                 source,
                                 record,
                                 matched,
                                 rules,
                                 now,
-                                definition.get("investigation"),
+                                investigations,
                             )
-                            for record, matched in zip(records, matches)
-                            if matched
                         ]
                         emitted += pool.emit(events, detected)
 

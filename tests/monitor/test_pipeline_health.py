@@ -210,13 +210,8 @@ class DeliveryCheckTests(unittest.TestCase):
 
     def test_expectations_have_independent_identities(self) -> None:
         definition = copy.deepcopy(self.definition)
-        definition["pipelines"]["daily_orders"]["expectations"].append(
-            {
-                "id": "other_delivery",
-                "check": "object_exists",
-                "source": "orders_output",
-            }
-        )
+        expect = definition["pipelines"]["daily_orders"]["expect"]
+        expect["other_delivery"] = expect["output_arrived"]
         self.use(definition)
         due = self.checks.due({}, self.now)
         self.assertEqual(len(due), 2)
@@ -255,7 +250,7 @@ class DeliveryCheckTests(unittest.TestCase):
     def test_invalid_definitions_are_rejected(self) -> None:
         for field in (
             "identity",
-            "expectations",
+            "expect",
             "schedule",
             "investigation",
         ):
@@ -275,7 +270,9 @@ class DeliveryCheckTests(unittest.TestCase):
             parse(ambiguous)
 
         unapproved = copy.deepcopy(self.definition)
-        unapproved["sources"]["orders_output"]["resource"] = "unapproved"
+        unapproved["pipelines"]["daily_orders"]["expect"]["output_arrived"][
+            "folder"
+        ] = "unapproved"
 
         with self.assertRaises(InvalidConfiguration):
             self.use(unapproved)

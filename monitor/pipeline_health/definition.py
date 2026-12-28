@@ -11,13 +11,15 @@ from observations.configuration import (
     duration,
     fields,
     name,
+    within,
 )
 from observations.subscriptions import Consumer, manifest
 
 from . import identity, schedules
 from .adapters import ADAPTERS
-from .checks import CHECKS
 from .evidence import Target
+
+VERSION = 5
 
 
 @dataclass(frozen=True)
@@ -117,178 +119,184 @@ class Pipeline:
 @dataclass(frozen=True)
 class Definition:
     consumer: Consumer
-    sources: Mapping[str, Source]
     pipelines: tuple[Pipeline, ...]
+
+    @property
+    def sources(self) -> Mapping[str, Source]:
+        return MappingProxyType(
+            {
+                source.name: source
+                for pipeline in self.pipelines
+                for source in (
+                    *(item.source for item in pipeline.expectations),
+                    *pipeline.investigation_sources,
+                )
+            }
+        )
+
+
+def file_source(identifier: str, value: object) -> Source:
+    raw = fields(value, {"folder", "file"})
+    return Source(
+        identifier,
+        "s3_object",
+        name(raw["folder"]),
+        ADAPTERS["s3_object"].source_options({"key_template": raw["file"]}),
+    )
+
+
+def log_source(identifier: str, value: object) -> Source:
+    raw = fields(
+        value,
+        {"log", "delivery_field", "field", "equals"},
+        {"settle_delay"},
+    )
+    return Source(
+        identifier,
+        "collected_events",
+        name(raw["log"]),
+        ADAPTERS["collected_events"].source_options(
+            {
+                "correlation_field": raw["delivery_field"],
+                "event_field": raw["field"],
+                "event_value": raw["equals"],
+                "settle_delay": raw.get("settle_delay", "1m"),
+            }
+        ),
+    )
+
+
+def parse_expectation(
+    pipeline_id: str, identifier: str, value: object
+) -> Expectation:
+    source_id = f"{pipeline_id}.{identifier}"
+
+    if type(value) is dict and "log" in value:
+        return Expectation(
+            identifier, "event_observed", log_source(source_id, value)
+        )
+
+    return Expectation(
+        identifier, "object_exists", file_source(source_id, value)
+    )
+
+
+def parse_pipeline(identifier: str, raw: object) -> Pipeline:
+    pipeline = fields(
+        raw,
+        {"schedule", "identity", "grace_period", "expect"},
+        {"investigation", "related_files"},
+    )
+    investigation = (
+        validate_investigation(pipeline["investigation"])
+        if "investigation" in pipeline
+        else {}
+    )
+
+    with within("schedule"):
+        schedule = schedules.parse(pipeline["schedule"])
+
+    with within("identity"):
+        mapping_identity = identity.parse(pipeline["identity"])
+
+    if (
+        isinstance(mapping_identity, identity.DateIdentity)
+        and schedule.period_seconds < 86400
+    ):
+        raise InvalidConfiguration(
+            "Date identity cannot distinguish subdaily deliveries"
+        )
+
+    raw_expectations = pipeline["expect"]
+    raw_related = pipeline.get("related_files", {})
+
+    if (
+        type(raw_expectations) is not dict
+        or not 1 <= len(raw_expectations) <= 8
+    ):
+        raise InvalidConfiguration("expect needs one to eight named checks")
+    if type(raw_related) is not dict or len(raw_related) > 4:
+        raise InvalidConfiguration("Name at most four related files")
+    if raw_expectations.keys() & raw_related.keys():
+        raise InvalidConfiguration(
+            "Checks and related files need different names"
+        )
+
+    expectations = []
+
+    for check_id, expectation in raw_expectations.items():
+        name(check_id)
+
+        with within(check_id):
+            expectations.append(
+                parse_expectation(identifier, check_id, expectation)
+            )
+
+    related = []
+
+    for file_id, value in raw_related.items():
+        name(file_id)
+
+        with within(file_id):
+            related.append(file_source(f"{identifier}.{file_id}", value))
+
+    with within("grace_period"):
+        grace_seconds = duration(pipeline["grace_period"], 1, 21600)
+
+    revision = hashlib.sha256(
+        json.dumps(pipeline, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+    return Pipeline(
+        identifier,
+        schedule,
+        mapping_identity,
+        grace_seconds,
+        tuple(expectations),
+        tuple(related),
+        MappingProxyType(investigation),
+        revision,
+    )
 
 
 def parse(value: object) -> Definition:
-    definition = fields(value, {"version", "consumer", "sources", "pipelines"})
+    definition = fields(value, {"version", "consumer", "pipelines"})
 
-    if type(definition["version"]) is not int or definition["version"] != 4:
+    if (
+        type(definition["version"]) is not int
+        or definition["version"] != VERSION
+    ):
         raise InvalidConfiguration(
-            "Pipeline health requires definition version 4"
+            f"Pipeline health requires definition version {VERSION}"
         )
 
     consumer = manifest(definition)
-
-    raw_sources = definition["sources"]
     raw_pipelines = definition["pipelines"]
 
-    if type(raw_sources) is not dict or len(raw_sources) > 16:
-        raise InvalidConfiguration("Define at most sixteen evidence sources")
     if type(raw_pipelines) is not dict or len(raw_pipelines) > 8:
         raise InvalidConfiguration("Define at most eight pipelines")
-
-    sources = {}
-
-    for identifier, raw in raw_sources.items():
-        identifier = name(identifier)
-        if type(raw) is not dict:
-            raise InvalidConfiguration("Invalid evidence source")
-
-        adapter = name(raw.get("adapter"))
-        resource = name(raw.get("resource"))
-
-        if adapter not in ADAPTERS:
-            raise InvalidConfiguration("Unknown registered evidence adapter")
-
-        options = ADAPTERS[adapter].source_options(
-            {
-                key: value
-                for key, value in raw.items()
-                if key not in {"adapter", "resource"}
-            }
-        )
-        sources[identifier] = Source(identifier, adapter, resource, options)
 
     pipelines = []
     checks_per_day = 0
 
     for identifier, raw in raw_pipelines.items():
-        identifier = name(identifier)
-        pipeline = fields(
-            raw,
-            {
-                "schedule",
-                "identity",
-                "grace_period",
-                "expectations",
-            },
-            {"investigation", "investigation_sources"},
+        name(identifier)
+
+        with within(identifier):
+            pipeline = parse_pipeline(identifier, raw)
+
+        pipelines.append(pipeline)
+        period = pipeline.schedule.period_seconds
+        checks_per_day += ((86400 + period - 1) // period) * len(
+            pipeline.expectations
         )
-        investigation = (
-            validate_investigation(pipeline["investigation"])
-            if "investigation" in pipeline
-            else {}
-        )
-        schedule = schedules.parse(pipeline["schedule"])
-        mapping_identity = identity.parse(pipeline["identity"])
-
-        if (
-            isinstance(mapping_identity, identity.DateIdentity)
-            and schedule.period_seconds < 86400
-        ):
-            raise InvalidConfiguration(
-                "Date identity cannot distinguish subdaily deliveries"
-            )
-
-        raw_expectations = pipeline["expectations"]
-
-        if (
-            type(raw_expectations) is not list
-            or not 1 <= len(raw_expectations) <= 8
-        ):
-            raise InvalidConfiguration(
-                "Define one to eight expectations per pipeline"
-            )
-
-        expectations = []
-        used_names: set[str] = set()
-        referenced: set[str] = set()
-
-        for raw_expectation in raw_expectations:
-            expectation = fields(raw_expectation, {"id", "check", "source"})
-            check_id = name(expectation["id"])
-            check = name(expectation["check"])
-            source_id = name(expectation["source"])
-
-            if (
-                check_id in used_names
-                or check not in CHECKS
-                or source_id not in sources
-            ):
-                raise InvalidConfiguration(
-                    "Unknown or duplicate expectation definition"
-                )
-
-            if sources[source_id].adapter != CHECKS[check].adapter:
-                raise InvalidConfiguration(
-                    "Check and evidence adapter disagree"
-                )
-
-            used_names.add(check_id)
-            referenced.add(source_id)
-            expectations.append(
-                Expectation(check_id, check, sources[source_id])
-            )
-
-        additional = pipeline.get("investigation_sources", [])
-
-        if type(additional) is not list or len(additional) > 4:
-            raise InvalidConfiguration(
-                "Define at most four investigation sources"
-            )
-
-        supporting = []
-
-        for source_id in additional:
-            source_id = name(source_id)
-
-            if source_id not in sources or source_id in {
-                item.name for item in supporting
-            }:
-                raise InvalidConfiguration(
-                    "Unknown or duplicate investigation source"
-                )
-
-            supporting.append(sources[source_id])
-            referenced.add(source_id)
-
-        revision = hashlib.sha256(
-            json.dumps(
-                {
-                    "pipeline": raw,
-                    "sources": {
-                        source_id: raw_sources[source_id]
-                        for source_id in sorted(referenced)
-                    },
-                },
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode()
-        ).hexdigest()
-        pipelines.append(
-            Pipeline(
-                identifier,
-                schedule,
-                mapping_identity,
-                duration(pipeline["grace_period"], 1, 21600),
-                tuple(expectations),
-                tuple(supporting),
-                MappingProxyType(investigation),
-                revision,
-            )
-        )
-        checks_per_day += (
-            (86400 + schedule.period_seconds - 1) // schedule.period_seconds
-        ) * len(expectations)
 
     if checks_per_day > 12000:
         raise InvalidConfiguration(
             "Expected checks exceed 12,000 deliveries per day"
         )
 
-    return Definition(consumer, MappingProxyType(sources), tuple(pipelines))
+    return Definition(consumer, tuple(pipelines))
 
 
 def approved_resources(
@@ -331,6 +339,7 @@ def bind(
         if not definition.consumer.enabled:
             continue
 
-        source.target(resources, "scope-probe", config["account_id"])
+        with within(source.name):
+            source.target(resources, "scope-probe", config["account_id"])
 
     return resources

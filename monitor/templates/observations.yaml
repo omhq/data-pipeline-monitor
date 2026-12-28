@@ -1,7 +1,0 @@
-# Named sources shared by all enabled consumers.
-version: 2
-sources:
-  processor_logs:
-    connector: cloudwatch_logs
-    region: us-east-1
-    location: ${processor_log_group}

@@ -13,6 +13,7 @@ from investigator.runtime.evidence import SessionEvidenceVerifier
 from investigator.runtime.findings import FindingParser
 from investigator.runtime.reports import export
 from investigator.runtime.sessions import SessionUnavailable
+from monitor.log_rules.definition import flatten
 from monitor.log_rules.detection import detect
 from monitor.pool import MonitorEvent
 from observations.configuration import fingerprint
@@ -45,7 +46,7 @@ def event(run: str = RUN) -> dict[str, Any]:
 def detected(record: dict[str, Any], now: int) -> MonitorEvent:
     """Build the event that the monitor emits for a matched record."""
     value = definition()
-    return detect(
+    (event,) = detect(
         "processor_logs",
         {
             "key": fingerprint([CONFIG["account_id"], CONFIG["log_group"]]),
@@ -55,11 +56,16 @@ def detected(record: dict[str, Any], now: int) -> MonitorEvent:
             "location": CONFIG["log_group"],
         },
         record,
-        {"connection_failure": [[0, 1]]},
-        value["rules"],
+        {"synthetic_loader.connection_failure": [[0, 1]]},
+        flatten(value),
         now,
-        value["investigation"],
+        {
+            "synthetic_loader": value["pipelines"]["synthetic_loader"][
+                "investigation"
+            ]
+        },
     )
+    return event
 
 
 def ingest(

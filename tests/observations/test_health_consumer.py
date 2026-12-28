@@ -18,6 +18,7 @@ from investigator.capabilities.pipeline_health.tests import (
     test_pipeline_health,
 )
 from monitor.configure import TEMPLATES, configure
+from monitor.definition import compile_definition
 from monitor.pipeline_health.collection import with_collection
 from monitor.pipeline_health.definition import parse
 from monitor.pipeline_health.evaluator import DeliveryChecks
@@ -42,10 +43,14 @@ class HealthConsumerTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         guide = (ROOT / "docs/OBSERVATION_CONFIG.md").read_text()
-        section = guide.split("### Expected log events", 1)[1]
+        section = guide.split("### Expect a log line", 1)[1]
         block = re.search(r"```yaml\n(.*?)\n```", section, re.S)
         assert block is not None
-        self.definition = yaml.safe_load(block[1])
+        self.document = yaml.safe_load(block[1])
+        self.document["logs"]["processor_logs"]["location"] = CONFIG[
+            "log_group"
+        ]
+        self.definition = compile_definition(self.document).pipeline_health
         self.parsed = parse(self.definition)
         self.catalog = {
             "version": 2,
@@ -219,8 +224,8 @@ class HealthConsumerTests(unittest.TestCase):
         }
         operator = self.root / "operator"
         operator.mkdir()
-        source = operator / "pipeline-health.yaml"
-        original = yaml.safe_dump(self.definition)
+        source = operator / "pipelines.yaml"
+        original = yaml.safe_dump(self.document)
         source.write_text(original)
         compiled = configure(
             operator,
@@ -235,10 +240,8 @@ class HealthConsumerTests(unittest.TestCase):
         self.assertEqual(source.read_text(), original)
         self.assertTrue((self.root / "compiled/collection.json").exists())
         before = (self.root / "compiled/collection.json").read_bytes()
-        invalid = copy.deepcopy(self.definition)
-        invalid["consumer"]["subscriptions"]["outside"] = invalid["consumer"][
-            "subscriptions"
-        ].pop("processor_logs")
+        invalid = copy.deepcopy(self.document)
+        invalid["logs"]["outside"] = invalid["logs"].pop("processor_logs")
         source.write_text(yaml.safe_dump(invalid))
         with self.assertRaises(ValueError):
             configure(

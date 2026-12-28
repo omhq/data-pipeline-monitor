@@ -1,56 +1,45 @@
+import copy
 import json
+import re
 import tempfile
 import unittest
-from dataclasses import replace
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import yaml
+
+from collector.definition import feeds
 from investigator.runtime import monitor_state, reset_collector
 from monitor import pool
-from monitor.configurations import CONFIGURATIONS
-from monitor.configure import TEMPLATES, configure
-from observations.configurations.base import Configuration, ConfigurationGraph
-from observations.configurations.registry import (
-    ConfigurationRegistry,
-    ConfigurationSpec,
+from monitor.configurations import (
+    COMPILED_FILENAMES,
+    LOG_RULES_FILENAME,
+    PIPELINE_HEALTH_FILENAME,
+    YAML_FILENAME,
 )
-from observations.subscriptions import Consumer, bindings, manifest
-from observations.yaml import dump_yaml, load_yaml
+from monitor.configure import TEMPLATES, configure
+from monitor.definition import compile_definition
+from monitor.log_rules.consumer import consume
+from observations import store
+from observations.configuration import InvalidConfiguration
+from observations.models import Event
+from observations.yaml import load_yaml
 
 from .test_health_consumer import CONFIG
 
-EXAMPLE = ConfigurationSpec(
-    identifier="example",
-    yaml_filename="example.yaml",
-    compiled_filename="example.json",
-    provider="tests.observations.test_configurations:ExampleConfiguration",
-    template=Path("examples/consumer.yaml"),
-)
+ROOT = Path(__file__).resolve().parents[2]
 
 
-class ExampleConfiguration(Configuration):
-    @classmethod
-    def load(
-        cls,
-        source: Path,
-        approved: dict[str, Any],
-        *,
-        resolve_template: bool = False,
-    ) -> ExampleConfiguration:
-        return cls(load_yaml(source))
-
-    def consumers(self) -> tuple[Consumer, ...]:
-        return (manifest(self.definition),)
-
-    def validate_graph(self, graph: ConfigurationGraph) -> None:
-        if self.definition.get("reject"):
-            raise ValueError("Example configuration rejected")
-
-    def compile(self, graph: ConfigurationGraph) -> dict[str, Any]:
-        return {
-            "sources": bindings(self.consumers()[0], graph.collection),
-        }
+def documented_example() -> dict[str, Any]:
+    """Load the guide's full example with an approved log group."""
+    guide = (ROOT / "docs/OBSERVATION_CONFIG.md").read_text()
+    block = re.search(r"```yaml\n(version:.*?)\n```", guide, re.S)
+    assert block is not None
+    value = yaml.safe_load(block[1])
+    value["logs"]["processor_logs"]["location"] = CONFIG["log_group"]
+    return value
 
 
 class ConfigurationTests(unittest.TestCase):
@@ -59,92 +48,166 @@ class ConfigurationTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.operator = self.root / "operator"
-        self.templates = self.root / "templates"
         self.compiled = self.root / "compiled"
         self.state = self.root / "state"
         self.state.mkdir()
         self.operator.mkdir()
-        self.templates.mkdir()
-        self.registry = ConfigurationRegistry(
-            CONFIGURATIONS.catalog, *CONFIGURATIONS.entries[1:], EXAMPLE
+        self.example = documented_example()
+
+    def configure(self, replacement: Path | None = None) -> dict[str, Any]:
+        return configure(
+            self.operator, TEMPLATES, CONFIG, self.compiled, replacement
         )
 
-        for entry in CONFIGURATIONS.entries:
-            entry.template_path(self.templates).write_bytes(
-                entry.template_path(TEMPLATES).read_bytes()
-            )
+    def write(self, value: dict[str, Any]) -> bytes:
+        payload = b"# Keep your comments\n" + yaml.safe_dump(value).encode()
+        (self.operator / YAML_FILENAME).write_bytes(payload)
+        return payload
 
-        self.example = {
-            "consumer": {
-                "id": "example",
-                "enabled": True,
-                "subscriptions": {
-                    "processor_logs": {
-                        "poll_interval": "15s",
-                        "initial_lookback": "1h",
-                        "overlap": "1m",
+    def read(self, filename: str) -> dict[str, Any]:
+        return json.loads((self.compiled / filename).read_bytes())
+
+    def test_first_start_installs_the_template_with_the_approved_log(
+        self,
+    ) -> None:
+        self.configure()
+        installed = load_yaml(self.operator / YAML_FILENAME)
+        self.assertEqual(
+            installed["logs"]["processor_logs"]["location"],
+            CONFIG["log_group"],
+        )
+        self.assertEqual(
+            {path.name for path in self.compiled.iterdir()},
+            set(COMPILED_FILENAMES),
+        )
+
+    def test_one_file_feeds_every_job_and_is_left_untouched(self) -> None:
+        original = self.write(self.example)
+        collection = self.configure()
+        self.assertEqual(
+            (self.operator / YAML_FILENAME).read_bytes(), original
+        )
+        self.assertEqual(len(collection["feeds"]), 1)
+        self.assertEqual(feeds(collection)[0].interval, 120)
+        self.assertEqual(
+            set(self.read(LOG_RULES_FILENAME)["pipelines"]), {"daily_orders"}
+        )
+        self.assertEqual(
+            set(self.read(PIPELINE_HEALTH_FILENAME)["pipelines"]),
+            {"daily_orders"},
+        )
+
+    def test_replacement_is_installed_only_when_valid(self) -> None:
+        self.configure()
+        before = (self.operator / YAML_FILENAME).read_bytes()
+        replacement = self.root / "new.yaml"
+        invalid = copy.deepcopy(self.example)
+        invalid["pipelines"]["daily_orders"]["problems"][
+            "database_connection_failure"
+        ]["match"] = {"regex": "["}
+        replacement.write_text(yaml.safe_dump(invalid))
+
+        with self.assertRaises(RuntimeError):
+            self.configure(replacement)
+
+        self.assertEqual((self.operator / YAML_FILENAME).read_bytes(), before)
+        payload = "# New\n" + yaml.safe_dump(self.example)
+        replacement.write_text(payload)
+        self.configure(replacement)
+        self.assertEqual((self.operator / YAML_FILENAME).read_text(), payload)
+
+    def test_mistakes_name_the_part_that_needs_fixing(self) -> None:
+        pipeline = self.example["pipelines"]["daily_orders"]
+        check = {"folder": "pipeline_output"}
+
+        for change, message in (
+            ({"expects": {}}, "daily_orders: Unknown settings: expects"),
+            (
+                {"expect": {"arrived": check}},
+                "daily_orders: arrived: Missing settings: file",
+            ),
+            ({"grace_period": "9h"}, "daily_orders: grace_period: "),
+            (
+                {
+                    "problems": {
+                        "slow": {
+                            "log": "other_logs",
+                            "severity": "warning",
+                            "match": {"contains": "slow"},
+                        }
                     }
                 },
-            }
-        }
-        template = EXAMPLE.template_path(self.templates)
-        template.parent.mkdir()
-        template.write_bytes(dump_yaml(self.example))
-
-    def configure(self) -> dict[str, Any]:
-        return configure(
-            self.operator,
-            self.templates,
-            CONFIG,
-            self.compiled,
-            registry=self.registry,
-        )
-
-    def test_registration_drives_loading_planning_and_compiled_output(
-        self,
-    ) -> None:
-        compiled = self.configure()
-        self.assertEqual(
-            set(compiled["consumers"]),
-            {"log_rules", "pipeline_health", "example"},
-        )
-        self.assertEqual(len(compiled["feeds"]), 1)
-        self.assertEqual(
-            next(iter(compiled["feeds"].values()))["interval"], 15
-        )
-        self.assertEqual(
-            json.loads(
-                (self.compiled / EXAMPLE.compiled_filename).read_bytes()
+                "daily_orders: log other_logs is not defined",
             ),
-            {"sources": compiled["consumers"]["example"]},
-        )
-        self.assertEqual(
-            load_yaml(self.operator / EXAMPLE.yaml_filename), self.example
-        )
-
-        installed = self.operator / EXAMPLE.yaml_filename
-        original = b"# Keep your comments\n" + installed.read_bytes()
-        installed.write_bytes(original)
-        self.configure()
-        self.assertEqual(installed.read_bytes(), original)
-
-    def test_graph_validation_finishes_before_any_file_is_installed(
-        self,
-    ) -> None:
-        template = EXAMPLE.template_path(self.templates)
-        template.write_bytes(dump_yaml({**self.example, "reject": True}))
-
-        with self.assertRaisesRegex(
-            ValueError, "Example configuration rejected"
         ):
-            self.configure()
+            with self.subTest(message=message):
+                value = {
+                    **self.example,
+                    "pipelines": {"daily_orders": {**pipeline, **change}},
+                }
 
-        self.assertEqual(list(self.operator.iterdir()), [])
-        self.assertFalse(self.compiled.exists())
+                with self.assertRaisesRegex(InvalidConfiguration, message):
+                    compile_definition(value)
 
-    def test_registration_extends_snapshot_and_restore_without_loading_code(
-        self,
-    ) -> None:
+        for incomplete in ({}, {"schedule": pipeline["schedule"]}):
+            with self.assertRaisesRegex(InvalidConfiguration, "daily_orders"):
+                compile_definition(
+                    {**self.example, "pipelines": {"daily_orders": incomplete}}
+                )
+
+    def test_disabled_pipelines_are_checked_but_not_run(self) -> None:
+        pipeline = self.example["pipelines"]["daily_orders"]
+        pipeline["enabled"] = False
+        self.write(self.example)
+        self.assertEqual(self.configure()["feeds"], {})
+        self.assertEqual(self.read(LOG_RULES_FILENAME)["pipelines"], {})
+        self.assertEqual(self.read(PIPELINE_HEALTH_FILENAME)["pipelines"], {})
+        pipeline["grace_period"] = "soon"
+
+        with self.assertRaises(InvalidConfiguration):
+            compile_definition(self.example)
+
+    def test_pipelines_sharing_a_log_get_their_own_events(self) -> None:
+        pipelines = self.example["pipelines"]
+        pipelines["daily_orders"]["investigation"] = {"objective": "Orders"}
+        pipelines["refunds"] = {
+            "problems": copy.deepcopy(pipelines["daily_orders"]["problems"])
+        }
+        self.write(self.example)
+        collection = self.configure()
+        source = feeds(collection)[0].source
+        record = {
+            "eventId": "one",
+            "timestamp": 999000,
+            "message": "connection refused",
+            "logStreamName": "stream",
+        }
+
+        with (
+            closing(store.connect(self.state / store.FILENAME)) as saved,
+            closing(pool.connect(self.state / pool.FILENAME)) as events,
+        ):
+            with saved:
+                store.register(saved, source, 900000)
+                store.append(
+                    saved, source, (Event("one", 999000, record),), 1000
+                )
+
+            consume(
+                self.read(LOG_RULES_FILENAME), collection, saved, events, 1000
+            )
+            found = {
+                item.event.subject: item.event
+                for item in pool.read_after(events, 0, 0, 10)
+            }
+
+        self.assertEqual(set(found), {"daily_orders", "refunds"})
+        self.assertEqual(
+            found["daily_orders"].investigation, {"objective": "Orders"}
+        )
+        self.assertIsNone(found["refunds"].investigation)
+
+    def test_snapshot_and_restore_keep_the_yaml(self) -> None:
         self.configure()
         backup = self.root / "backup"
         restored = self.root / "restored"
@@ -154,21 +217,16 @@ class ConfigurationTests(unittest.TestCase):
         with (
             patch.object(monitor_state, "STATE", self.state),
             patch.object(monitor_state.os, "chown"),
-            patch.object(ConfigurationSpec, "load") as load,
         ):
             pool.connect(self.state / pool.FILENAME).close()
-            monitor_state.snapshot(
-                self.operator, backup, registry=self.registry
-            )
-            monitor_state.restore(restored, backup, registry=self.registry)
-            load.assert_not_called()
+            monitor_state.snapshot(self.operator, backup)
+            monitor_state.restore(restored, backup)
 
         self.assertTrue((backup / pool.FILENAME).is_file())
-        for filename in self.registry.yaml_filenames:
-            self.assertEqual(
-                (restored / filename).read_bytes(),
-                (self.operator / filename).read_bytes(),
-            )
+        self.assertEqual(
+            (restored / YAML_FILENAME).read_bytes(),
+            (self.operator / YAML_FILENAME).read_bytes(),
+        )
 
     def prepare_reset(self) -> tuple[Path, Path]:
         stage = self.root / "stage"
@@ -179,11 +237,10 @@ class ConfigurationTests(unittest.TestCase):
         (self.operator / "findings/original.txt").write_text("old finding")
         (stage / "findings/new.txt").write_text("new finding")
 
-        for filename in self.registry.yaml_filenames:
-            (self.operator / filename).write_text("old YAML")
-            (stage / filename).write_text("new YAML")
+        (self.operator / YAML_FILENAME).write_text("old YAML")
+        (stage / YAML_FILENAME).write_text("new YAML")
 
-        for filename in self.registry.compiled_filenames:
+        for filename in COMPILED_FILENAMES:
             (self.compiled / filename).write_text("old compiled")
             (stage / "compiled" / filename).write_text("new compiled")
 
@@ -192,7 +249,7 @@ class ConfigurationTests(unittest.TestCase):
         (stage / "observations.sqlite3").write_bytes(b"new observations")
         return stage, database
 
-    def test_reset_includes_registered_sources_and_compiled_files(
+    def test_reset_replaces_the_yaml_and_compiled_files(
         self,
     ) -> None:
         stage, _ = self.prepare_reset()
@@ -203,27 +260,25 @@ class ConfigurationTests(unittest.TestCase):
             patch.object(monitor_state.os, "chown"),
         ):
             archive = reset_collector.replace_state(
-                self.operator, stage, 1000, False, registry=self.registry
+                self.operator, stage, 1000, False
             )
 
+        self.assertEqual((archive / YAML_FILENAME).read_text(), "old YAML")
         self.assertEqual(
-            (archive / EXAMPLE.yaml_filename).read_text(), "old YAML"
-        )
-        self.assertEqual(
-            (archive / "compiled" / EXAMPLE.compiled_filename).read_text(),
+            (archive / "compiled" / PIPELINE_HEALTH_FILENAME).read_text(),
             "old compiled",
         )
         self.assertEqual(
-            (self.operator / EXAMPLE.yaml_filename).read_text(), "new YAML"
+            (self.operator / YAML_FILENAME).read_text(), "new YAML"
         )
         self.assertEqual(
-            (self.compiled / EXAMPLE.compiled_filename).read_text(),
+            (self.compiled / PIPELINE_HEALTH_FILENAME).read_text(),
             "new compiled",
         )
         self.assertTrue((archive / "findings/original.txt").is_file())
         self.assertTrue((self.operator / "findings/new.txt").is_file())
 
-    def test_failed_reset_restores_the_whole_registered_configuration(
+    def test_failed_reset_restores_the_whole_configuration(
         self,
     ) -> None:
         stage, database = self.prepare_reset()
@@ -237,7 +292,7 @@ class ConfigurationTests(unittest.TestCase):
 
             if (
                 not failed
-                and destination == self.compiled / EXAMPLE.compiled_filename
+                and destination == self.compiled / PIPELINE_HEALTH_FILENAME
             ):
                 failed = True
                 raise OSError("Simulated installation failure")
@@ -251,16 +306,13 @@ class ConfigurationTests(unittest.TestCase):
             patch.object(reset_collector, "install_bytes", fail_last_output),
             self.assertRaisesRegex(OSError, "Simulated installation failure"),
         ):
-            reset_collector.replace_state(
-                self.operator, stage, 1000, False, registry=self.registry
-            )
+            reset_collector.replace_state(self.operator, stage, 1000, False)
 
-        for filename in self.registry.yaml_filenames:
-            self.assertEqual(
-                (self.operator / filename).read_text(), "old YAML"
-            )
+        self.assertEqual(
+            (self.operator / YAML_FILENAME).read_text(), "old YAML"
+        )
 
-        for filename in self.registry.compiled_filenames:
+        for filename in COMPILED_FILENAMES:
             self.assertEqual(
                 (self.compiled / filename).read_text(), "old compiled"
             )
@@ -269,25 +321,6 @@ class ConfigurationTests(unittest.TestCase):
         self.assertTrue((self.operator / "findings/original.txt").is_file())
         self.assertFalse((self.operator / "findings/new.txt").exists())
 
-    def test_duplicate_registrations_and_invalid_providers_are_rejected(
-        self,
-    ) -> None:
-        for duplicate in (
-            replace(EXAMPLE, identifier=CONFIGURATIONS.catalog.identifier),
-            replace(
-                EXAMPLE, yaml_filename=CONFIGURATIONS.catalog.yaml_filename
-            ),
-            replace(
-                EXAMPLE,
-                compiled_filename=CONFIGURATIONS.catalog.compiled_filename,
-            ),
-        ):
-            with self.subTest(duplicate=duplicate):
-                with self.assertRaisesRegex(ValueError, "Duplicate"):
-                    ConfigurationRegistry(CONFIGURATIONS.catalog, duplicate)
 
-        invalid = replace(EXAMPLE, provider="builtins:dict")
-        with self.assertRaisesRegex(
-            ValueError, "Invalid configuration provider"
-        ):
-            invalid.load(EXAMPLE.template_path(self.templates), CONFIG)
+if __name__ == "__main__":
+    unittest.main()

@@ -1,27 +1,9 @@
-from observations.configurations.registry import (
-    ConfigurationRegistry,
-    ConfigurationSpec,
-)
-
-CONFIGURATIONS = ConfigurationRegistry(
-    ConfigurationSpec(
-        identifier="observations",
-        yaml_filename="observations.yaml",
-        compiled_filename="collection.json",
-        provider="collector.configuration:SourceCatalogConfiguration",
-    ),
-    ConfigurationSpec(
-        identifier="log_rules",
-        yaml_filename="log-rules.yaml",
-        compiled_filename="log-rules.json",
-        provider="monitor.log_rules.configuration:LogRulesConfiguration",
-    ),
-    ConfigurationSpec(
-        identifier="pipeline_health",
-        yaml_filename="pipeline-health.yaml",
-        compiled_filename="pipeline-health.json",
-        provider=(
-            "monitor.pipeline_health.configuration:PipelineHealthConfiguration"
-        ),
-    ),
+YAML_FILENAME = "pipelines.yaml"
+COLLECTION_FILENAME = "collection.json"
+LOG_RULES_FILENAME = "log-rules.json"
+PIPELINE_HEALTH_FILENAME = "pipeline-health.json"
+COMPILED_FILENAMES = (
+    COLLECTION_FILENAME,
+    LOG_RULES_FILENAME,
+    PIPELINE_HEALTH_FILENAME,
 )

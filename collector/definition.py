@@ -1,6 +1,5 @@
 from collections.abc import Mapping
 from dataclasses import asdict
-from pathlib import Path
 from typing import Any
 
 from observations.configuration import (
@@ -10,7 +9,6 @@ from observations.configuration import (
 )
 from observations.models import Feed, Source
 from observations.subscriptions import Consumer
-from observations.yaml import load_yaml
 
 from .registered import CONNECTORS
 from .registry import ConfiguredConnectors, ConnectorRegistry
@@ -53,21 +51,6 @@ def validate(
         resolve_sources(result, registry.configure(approved))
 
     return result
-
-
-def load(
-    path: str | Path,
-    approved: dict[str, Any] | None = None,
-    *,
-    resolve_template: bool = False,
-    registry: ConnectorRegistry = CONNECTORS,
-) -> dict[str, Any]:
-    return validate(
-        load_yaml(Path(path)),
-        approved,
-        registry=registry,
-        resolve_template=resolve_template,
-    )
 
 
 def resolve_sources(

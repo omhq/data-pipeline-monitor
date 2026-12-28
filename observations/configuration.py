@@ -1,6 +1,8 @@
 import hashlib
 import json
 import re
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import Any
 
 
@@ -8,17 +10,34 @@ class InvalidConfiguration(ValueError):
     pass
 
 
+@contextmanager
+def within(label: str) -> Generator[None]:
+    """Say which part of a definition an error belongs to."""
+    try:
+        yield
+    except ValueError as error:
+        raise InvalidConfiguration(f"{label}: {error}") from None
+
+
 def fields(
     value: object,
     required: set[str],
     optional: frozenset[str] | set[str] = frozenset(),
 ) -> dict[str, Any]:
-    if (
-        type(value) is not dict
-        or not required <= value.keys()
-        or not value.keys() <= required | optional
-    ):
-        raise InvalidConfiguration("Unexpected configuration fields")
+    if type(value) is not dict:
+        raise InvalidConfiguration("Expected named settings")
+
+    missing = required - value.keys()
+    unknown = value.keys() - required - optional
+
+    if missing:
+        raise InvalidConfiguration(
+            "Missing settings: " + ", ".join(sorted(missing))
+        )
+    if unknown:
+        raise InvalidConfiguration(
+            "Unknown settings: " + ", ".join(sorted(map(str, unknown)))
+        )
 
     return value
 

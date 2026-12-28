@@ -17,7 +17,6 @@ from investigator.runtime import (
 )
 from investigator.runtime import reset_collector as reset
 from monitor import pool, state
-from monitor.configurations import CONFIGURATIONS
 from monitor.configure import TEMPLATES, configure
 from observations import store
 from tests.monitor.test_pool import EVENT
@@ -121,7 +120,7 @@ class HostTests(unittest.TestCase):
             before = pool.pool_id(events)
 
         saved = control.checkpoint()
-        rules = self.root / "log-rules.yaml"
+        rules = self.root / "pipelines.yaml"
         original = rules.read_bytes()
         rules.write_text("changed")
         (self.state / pool.FILENAME).unlink()
@@ -160,7 +159,6 @@ class HostTests(unittest.TestCase):
 
         target = install.RELEASE / "investigator/runtime/hermes-lab.target"
         self.assertNotIn("investigation", target.read_text())
-        self.assertEqual(len(CONFIGURATIONS.entries), 3)
 
 
 if __name__ == "__main__":

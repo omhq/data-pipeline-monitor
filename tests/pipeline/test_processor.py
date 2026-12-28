@@ -15,9 +15,11 @@ from evals.pipeline_fixtures import (
 from incidents.database import connect
 from investigator.intake import publish_event
 from monitor.configure import TEMPLATES
-from monitor.log_rules.definition import load
+from monitor.definition import compile_definition
+from monitor.log_rules.definition import flatten
 from monitor.log_rules.detection import detect
 from monitor.log_rules.matching import Matcher
+from observations.yaml import load_yaml
 from pipeline.processor.handler import handler
 from pipeline.processor.processing import (
     MAX_INPUT_BYTES,
@@ -152,7 +154,10 @@ class ProcessorTests(unittest.TestCase):
 
         database = connect(":memory:")
         self.addCleanup(database.close)
-        definition = load(TEMPLATES / "log-rules.yaml")
+        definition = compile_definition(
+            load_yaml(TEMPLATES / "pipelines.yaml")
+        ).log_rules
+        rules = flatten(definition)
         source = {
             "key": "a" * 64,
             "account": QUEUE_ARN.split(":")[4],
@@ -174,26 +179,15 @@ class ProcessorTests(unittest.TestCase):
             for index, entry in enumerate(fixture.entries)
         ]
 
-        with Matcher(definition["rules"]) as matcher:
+        with Matcher(rules) as matcher:
             matches = matcher.match([entry["message"] for entry in events])
 
         with database:
             for entry, matched in zip(events, matches):
-                if not matched:
-                    continue
-
-                publish_event(
-                    database,
-                    detect(
-                        "processor_logs",
-                        source,
-                        entry,
-                        matched,
-                        definition["rules"],
-                        100,
-                        definition["investigation"],
-                    ),
-                )
+                for detected in detect(
+                    "processor_logs", source, entry, matched, rules, 100, {}
+                ):
+                    publish_event(database, detected)
 
         rows = database.execute("SELECT * FROM incidents").fetchall()
 
