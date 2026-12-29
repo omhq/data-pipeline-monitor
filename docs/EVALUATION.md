@@ -28,7 +28,7 @@ test uses three of Hermes's hourly investigations.
 2. On your local machine, find the `event_source_mapping_id`:
 
    ```bash
-   terraform -chdir=infra/aws-pipeline output -json pipeline
+   terraform -chdir=infra/pipelines/s3-sqs-lambda output -json pipeline
    ```
 
 3. Pause the sample pipeline with that ID, and wait until its state is `Disabled`:

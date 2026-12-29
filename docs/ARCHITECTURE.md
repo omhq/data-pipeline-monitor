@@ -70,7 +70,7 @@ When storage is full, the monitor reports a problem instead of deleting data ear
 | `investigator/` | Hermes, plus installing and running everything |
 | `incidents/` | Hermes work queue |
 | `tool_boundary/` | Controls what Hermes can read |
-| `pipeline/` | A sample pipeline to test with |
+| `pipeline/` | Code for the sample pipeline in `infra/pipelines/s3-sqs-lambda` |
 
 The first four never depend on the Hermes code.
 

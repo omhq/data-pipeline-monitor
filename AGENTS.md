@@ -136,10 +136,12 @@ prompts, interfaces, configuration, deployment code, and docs together.
 - Keep OAuth, SSH keys, findings, Terraform state/plans, and personal config out
   of Git. Never print credentials or raw provider errors.
 - Personal AWS profile names/account IDs belong only in ignored
-  `infra/aws-agent/terraform.tfvars` or `infra/aws-pipeline/terraform.tfvars`.
+  `terraform.tfvars` files under `infra/aws-agent/` and `infra/pipelines/`.
   Use placeholders elsewhere and derive identifiers from Terraform outputs.
 - Use the intended AWS profile and account allowlist, never your local
   machine's default profile.
+- Keep each mock pipeline in its own Terraform folder under `infra/pipelines/`,
+  named after the services it uses.
 - Source cleanup does not imply deployment. Review plans and preserve state
   before changing a live installation. Preserve unrelated worktree changes.
 
@@ -156,5 +158,5 @@ git diff --check
 
 Apply style fixes with `make format`, then inspect the diff. Validate the current
 implementation directly; regression tests are not required. For Terraform
-changes, run `terraform fmt -check` and `terraform validate` in both
-`infra/aws-agent/` and `infra/aws-pipeline/`.
+changes, run `terraform fmt -check` and `terraform validate` in each changed
+folder: `infra/aws-agent/` or a pipeline under `infra/pipelines/`.

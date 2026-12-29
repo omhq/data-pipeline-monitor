@@ -75,7 +75,7 @@ There are two separate parts:
 | Folder | Creates |
 | --- | --- |
 | `infra/aws-agent` | The server that runs Pipeline Monitor |
-| `infra/aws-pipeline` | An optional sample pipeline to test with |
+| `infra/pipelines` | Optional sample pipelines to test with |
 
 ### Create the server
 
@@ -129,20 +129,33 @@ With Hermes on, [log in](#turn-on-hermes) before the first start.
 
 ### Add the sample pipeline
 
-Copy `infra/aws-pipeline/terraform.tfvars.example` to `terraform.tfvars` and fill it
-in. Then plan, review, and apply:
+Each folder in `infra/pipelines` is one sample pipeline. You can create and delete
+each one on its own. There is one today:
+
+| Folder | What it does |
+| --- | --- |
+| `s3-sqs-lambda` | Writes a file to S3 every minute. A queue passes it to a loader. |
+
+In `infra/pipelines/s3-sqs-lambda`, copy `terraform.tfvars.example` to
+`terraform.tfvars` and fill it in. Then plan, review, and apply:
 
 ```bash
-terraform -chdir=infra/aws-pipeline init
-terraform -chdir=infra/aws-pipeline plan -out=pipeline.tfplan
-terraform -chdir=infra/aws-pipeline apply pipeline.tfplan
+terraform -chdir=infra/pipelines/s3-sqs-lambda init
+terraform -chdir=infra/pipelines/s3-sqs-lambda plan -out=pipeline.tfplan
+terraform -chdir=infra/pipelines/s3-sqs-lambda apply pipeline.tfplan
 ```
 
 Put its bucket and log group in your monitor settings. You can find them with:
 
 ```bash
-terraform -chdir=infra/aws-pipeline output -json pipeline
+terraform -chdir=infra/pipelines/s3-sqs-lambda output -json pipeline
 ```
 
 It starts switched off. See [the sample pipeline](OPERATIONS.md#the-sample-pipeline)
 to start it.
+
+To delete it, empty its S3 bucket first, then run:
+
+```bash
+terraform -chdir=infra/pipelines/s3-sqs-lambda destroy
+```

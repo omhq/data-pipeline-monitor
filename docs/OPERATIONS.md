@@ -121,11 +121,11 @@ run `sudo labctl start`. You still pay for the disk while it is off.
 ## The sample pipeline
 
 To start or stop creating sample data, set `pipeline_schedule_enabled` in
-`infra/aws-pipeline/terraform.tfvars`, then review and apply the plan:
+`infra/pipelines/s3-sqs-lambda/terraform.tfvars`, then review and apply the plan:
 
 ```bash
-terraform -chdir=infra/aws-pipeline plan -out=pipeline.tfplan
-terraform -chdir=infra/aws-pipeline apply pipeline.tfplan
+terraform -chdir=infra/pipelines/s3-sqs-lambda plan -out=pipeline.tfplan
+terraform -chdir=infra/pipelines/s3-sqs-lambda apply pipeline.tfplan
 ```
 
 To watch it load files:
@@ -138,8 +138,13 @@ aws logs tail /aws/lambda/hermes-lab-loader \
 ### Set up the sample pipeline
 
 The [every-minute example](OBSERVATION_CONFIG.md#every-minute-example) needs a
-real run time. Find the log group name (`producer_log_group`) with
-`terraform -chdir=infra/aws-pipeline output -json pipeline`, then look up a run:
+real run time. Find the log group name (`producer_log_group`):
+
+```bash
+terraform -chdir=infra/pipelines/s3-sqs-lambda output -json pipeline
+```
+
+Then look up a run:
 
 ```bash
 aws logs filter-log-events --log-group-name PRODUCER_LOG_GROUP \

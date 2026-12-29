@@ -1,3 +1,5 @@
+data "aws_partition" "current" {}
+
 resource "aws_cloudwatch_log_group" "producer" {
   name              = "/aws/lambda/${var.project_name}-producer"
   retention_in_days = 7
@@ -43,7 +45,7 @@ data "archive_file" "producer" {
     for_each = toset(["__init__.py", "logging_config.py"])
     content {
       filename = "pipeline/${source.value}"
-      content  = file("${path.module}/../../pipeline/${source.value}")
+      content  = file("${path.module}/../../../pipeline/${source.value}")
     }
   }
 
@@ -51,7 +53,7 @@ data "archive_file" "producer" {
     for_each = toset(["__init__.py", "handler.py"])
     content {
       filename = "producer/${source.value}"
-      content  = file("${path.module}/../../pipeline/producer/${source.value}")
+      content  = file("${path.module}/../../../pipeline/producer/${source.value}")
     }
   }
 }
@@ -97,8 +99,7 @@ resource "aws_iam_role" "scheduler" {
 }
 
 resource "aws_iam_role_policy" "scheduler" {
-  # Keep the deployed policy name while narrowing its target to the producer.
-  name = "invoke-lab-loader"
+  name = "invoke-producer"
   role = aws_iam_role.scheduler.id
   policy = jsonencode({
     Version = "2012-10-17"
@@ -111,8 +112,7 @@ resource "aws_iam_role_policy" "scheduler" {
 }
 
 resource "aws_scheduler_schedule" "producer" {
-  # The schedule's existing AWS name remains valid for operator commands.
-  name                = "${var.project_name}-loader"
+  name                = "${var.project_name}-producer"
   schedule_expression = "rate(1 minute)"
   state               = var.pipeline_schedule_enabled ? "ENABLED" : "DISABLED"
   flexible_time_window { mode = "OFF" }
