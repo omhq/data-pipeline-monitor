@@ -177,6 +177,17 @@ class Store:
             )
         ]
 
+    def event_counts(self) -> dict[tuple[str, str], int]:
+        return {
+            (pipeline, event): count
+            for pipeline, event, count in self.database.execute(
+                """
+                SELECT pipeline, event, COUNT(DISTINCT record)
+                FROM happenings GROUP BY pipeline, event
+                """
+            )
+        }
+
     def add_name(
         self,
         pipeline: str,

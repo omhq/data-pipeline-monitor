@@ -3,11 +3,11 @@
 version: 1
 sources:
   queue:
-    connector: made_up
+    node: made_up
   database:
-    connector: made_up
+    node: made_up
   clock:
-    connector: made_up
+    node: made_up
 
 pipelines:
   orders:

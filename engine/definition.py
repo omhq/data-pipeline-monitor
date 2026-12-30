@@ -685,11 +685,8 @@ def parse(value: object) -> Definition:
 
     for identifier, source in sources.items():
         with within(f"sources.{identifier}"):
-            if (
-                type(source) is not dict
-                or type(source.get("connector")) is not str
-            ):
-                raise InvalidConfiguration("A source needs a connector")
+            if type(source) is not dict or type(source.get("node")) is not str:
+                raise InvalidConfiguration("A source needs a node")
 
     for identifier, profile in profiles.items():
         with within(f"profiles.{identifier}"):

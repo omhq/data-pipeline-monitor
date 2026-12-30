@@ -3,9 +3,9 @@
 version: 1
 sources:
   uploads:
-    connector: made_up
+    node: made_up
   worker:
-    connector: made_up
+    node: made_up
 
 profiles:
   file_load:

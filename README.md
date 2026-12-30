@@ -60,6 +60,8 @@ Next, [tell it what healthy looks like](docs/OBSERVATION_CONFIG.md).
 - [How it works](docs/ARCHITECTURE.md): the main parts and limits
 - [Tracking engine](docs/ENGINE.md): follow things through a pipeline (new, not
   connected yet)
+- [Nodes](docs/NODES.md): read logs, databases, or anything else (new, not
+  connected yet)
 - [Access and safety](docs/ACCESS.md): what it can read on AWS
 - [Backup and recovery](docs/RECOVERY.md): save, restore, and upgrade
 - [Testing Hermes](docs/EVALUATION.md): try it on known failures

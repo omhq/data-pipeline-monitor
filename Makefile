@@ -104,7 +104,7 @@ check:
 	$(COMPOSE) build test
 	$(COMPOSE) run --rm --no-deps test python -m ruff format --no-cache --check .
 	$(COMPOSE) run --rm --no-deps test python -m ruff check --no-cache .
-	$(COMPOSE) run --rm --no-deps -e PYTHONPYCACHEPREFIX=/tmp/hermes-pycache test python -m compileall -q aws_access observations collector engine incidents tool_boundary monitor investigator pipeline deploy evals tests
+	$(COMPOSE) run --rm --no-deps -e PYTHONPYCACHEPREFIX=/tmp/hermes-pycache test python -m compileall -q aws_access observations collector engine nodes incidents tool_boundary monitor investigator pipeline deploy evals tests
 
 format:
 	$(COMPOSE) build test

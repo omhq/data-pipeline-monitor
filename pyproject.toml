@@ -19,6 +19,7 @@ include = [
     "aws_access",
     "collector",
     "engine",
+    "nodes",
     "observations",
     "incidents",
     "monitor",

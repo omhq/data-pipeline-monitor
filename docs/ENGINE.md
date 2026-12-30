@@ -4,6 +4,7 @@ The tracking engine follows things through a pipeline: files, orders, reports,
 or anything else with an ID. It tells you when one is late, missing, or wrong.
 
 It is new. It works and has tests, but the monitor does not use it yet.
+[Nodes](NODES.md) bring it records.
 
 ## The idea
 
@@ -24,9 +25,13 @@ so a new kind of pipeline needs new YAML and no new code.
 version: 1
 sources:
   uploads:
-    connector: cloudwatch_logs
+    node: cloudwatch_logs       # see NODES.md for its settings
+    connection: my_aws
+    log_group: /app/uploads
   worker:
-    connector: cloudwatch_logs
+    node: cloudwatch_logs
+    connection: my_aws
+    log_group: /app/worker
 
 pipelines:
   file_loader:

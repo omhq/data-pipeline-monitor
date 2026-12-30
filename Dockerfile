@@ -51,6 +51,7 @@ COPY pipeline pipeline
 COPY evals evals
 COPY deploy deploy
 COPY engine engine
+COPY nodes nodes
 
 FROM base AS setup
 ENV PYTHONDONTWRITEBYTECODE=1
