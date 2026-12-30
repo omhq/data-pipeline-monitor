@@ -99,7 +99,7 @@ delete each one on its own.
 
 | Folder | What it does |
 | --- | --- |
-| `s3-sqs-lambda` | Writes a file to S3 every minute. A queue passes it to a loader. About one in five files is broken on purpose. |
+| `s3-sqs-lambda` | Writes a file of orders to S3 every minute. A queue passes it to a loader, which writes the results. Some files are [broken on purpose](OPERATIONS.md#what-the-mock-pipeline-does). |
 
 1. In `infra/pipelines/s3-sqs-lambda`, copy `terraform.tfvars.example` to
    `terraform.tfvars` and fill it in. Set `pipeline_schedule_enabled = true` to start

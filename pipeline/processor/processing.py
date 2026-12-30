@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 import logging
 import math
@@ -43,7 +45,7 @@ class AttemptEvidence(AttemptContext):
     s3_log_write_failed: NotRequired[bool]
 
 
-type ObjectPayload = AttemptEvidence | list[dict[str, Any]]
+type ObjectPayload = AttemptEvidence | list[dict[str, Any]] | str
 
 
 class InvalidInput(ValueError):
@@ -79,6 +81,25 @@ def transform(body: bytes) -> list[dict[str, Any]]:
         {**record, "amount_doubled": record["amount"] * 2}
         for record in records
     ]
+
+
+def summarize(records: list[dict[str, Any]]) -> str:
+    """Total the orders for each region as CSV."""
+    totals: dict[str, tuple[int, int | float]] = {}
+
+    for record in records:
+        region = str(record.get("region", "unknown"))
+        orders, amount = totals.get(region, (0, 0))
+        totals[region] = (orders + 1, amount + record["amount"])
+
+    text = io.StringIO()
+    writer = csv.writer(text, lineterminator="\n")
+    writer.writerow(("region", "orders", "amount"))
+    writer.writerows(
+        (region, orders, amount)
+        for region, (orders, amount) in sorted(totals.items())
+    )
+    return text.getvalue()
 
 
 def process_object(
@@ -140,6 +161,17 @@ def process_object(
             **context,
         )
 
+        negative = sum(record["amount"] < 0 for record in output)
+
+        if negative:
+            log_event(
+                "suspicious_amount",
+                "Some orders have a negative amount.",
+                level=logging.WARNING,
+                record_count=negative,
+                **context,
+            )
+
         evidence["stage"] = "write_output"
 
         log_event(
@@ -148,6 +180,7 @@ def process_object(
             key=evidence["output_key"],
             **context,
         )
+        put_object(f"output/summaries/{run_id}.csv", summarize(output))
         put_object(evidence["output_key"], output)
         log_event(
             "output_written",

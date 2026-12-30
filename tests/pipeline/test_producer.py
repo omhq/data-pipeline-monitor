@@ -5,7 +5,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from evals.pipeline_fixtures import PipelineFixture
-from pipeline.producer.handler import handler, scheduled_minute
+from pipeline.producer.handler import (
+    due_deliveries,
+    handler,
+    scheduled_minute,
+)
 
 
 class PreconditionFailed(RuntimeError):
@@ -21,7 +25,7 @@ class ProducerTests(unittest.TestCase):
 
         self.assertEqual(list(fixture.objects), [result["input_key"]])
         self.assertEqual(fixture.objects[result["input_key"]][0]["amount"], 10)
-        self.assertEqual(result["record_count"], 5)
+        self.assertEqual(result["record_count"], 20)
         self.assertEqual(fixture.reads, [])
         self.assertTrue(result["created"])
 
@@ -47,15 +51,27 @@ class ProducerTests(unittest.TestCase):
             fixture.objects[first["input_key"]][2]["amount"], "not-a-number"
         )
 
-    def test_random_fault_is_deterministic_for_the_occurrence(self) -> None:
-        first = PipelineFixture()
-        second = PipelineFixture()
+    def test_each_minute_has_a_known_case(self) -> None:
+        cases = {
+            minute: [
+                (delivery.scheduled_at[14:16], delivery.scenario)
+                for delivery in due_deliveries(f"2026-01-01T01:{minute}:00Z")
+            ]
+            for minute in ("06", "13", "17", "55")
+        }
+        self.assertEqual(cases["06"], [("06", "late")])
+        self.assertEqual(
+            cases["13"], [("13", "unusual_rows"), ("06", "success")]
+        )
+        self.assertEqual(
+            cases["17"], [("17", "missing_field"), ("09", "success")]
+        )
+        self.assertEqual(cases["55"], [("55", "archived")])
 
-        first_result = first.produce("random")
-        second_result = second.produce("random")
-
-        self.assertEqual(first_result["run_id"], second_result["run_id"])
-        self.assertEqual(first.objects, second.objects)
+    def test_late_file_is_not_written_yet(self) -> None:
+        fixture = PipelineFixture()
+        self.assertFalse(fixture.produce("late")["created"])
+        self.assertEqual(fixture.objects, {})
 
     def test_failed_upload_logs_no_success_or_provider_body(self) -> None:
         fixture = PipelineFixture()
@@ -93,7 +109,9 @@ class ProducerTests(unittest.TestCase):
         arguments = client.put_object.call_args.kwargs
 
         self.assertEqual(arguments["Bucket"], "approved-bucket")
-        self.assertEqual(arguments["Key"], result["input_key"])
+        self.assertEqual(
+            arguments["Key"], result["deliveries"][0]["input_key"]
+        )
         self.assertEqual(arguments["IfNoneMatch"], "*")
         client.get_object.assert_not_called()
 
@@ -128,7 +146,7 @@ class ProducerTests(unittest.TestCase):
                 SimpleNamespace(aws_request_id="request-1"),
             )
 
-        self.assertFalse(result["created"])
+        self.assertFalse(result["deliveries"][0]["created"])
         self.assertNotIn(
             "private provider response", json.dumps(fixture.entries)
         )

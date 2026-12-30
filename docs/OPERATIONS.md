@@ -97,6 +97,29 @@ terraform -chdir=infra/pipelines/s3-sqs-lambda apply pipeline.tfplan
 
 If you stop it, the monitor reports its files as missing. That is what it is for.
 
+### What the mock pipeline does
+
+The last digit of the minute tells you what happens, so 10:04 and 10:14 both fail to
+load. Each file is checked about five minutes after it is due.
+
+| Minute ends in | What happens | Event |
+| --- | --- | --- |
+| 0, 2, 5 | A normal file | good |
+| 1 | Too few rows | bad |
+| 3 | More rows than usual | warning |
+| 4 | The loader fails, so nothing arrives | bad, a few times as it retries |
+| 6 | The file arrives 7 minutes late | bad, then good |
+| 7 | A field is missing in some rows | bad |
+| 8 | A negative amount, which the loader logs | warning |
+| 9 | Wrong values, fixed 8 minutes later | bad, then good within 15 minutes |
+
+Once an hour, at minute 55, the file is archived so it can't be opened. That gives a
+warning.
+
+Every load also writes a small CSV summary and a log line. Both are checked too, so one
+minute can give several events. The rules are in
+`infra/pipelines/s3-sqs-lambda/pipelines.yaml`.
+
 To watch it load files:
 
 ```bash

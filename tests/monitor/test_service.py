@@ -49,7 +49,7 @@ class ServiceTests(unittest.TestCase):
             "output/",
         )
         self.assertEqual(
-            list(settings.deliveries["pipelines"]), ["mock_s3_sqs_lambda"]
+            list(settings.deliveries["pipelines"]), ["mock_orders"]
         )
         self.assertEqual(list(self.config.iterdir()).__len__(), 2)
 

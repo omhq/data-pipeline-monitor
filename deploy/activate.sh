@@ -29,7 +29,6 @@ healthy() {
     return 1
 }
 
-cloud-init status --wait > /dev/null
 aws ecr get-login-password --region "$region" |
     docker login --username AWS --password-stdin "${image%%/*}" > /dev/null 2>&1
 docker pull --quiet "$image"
