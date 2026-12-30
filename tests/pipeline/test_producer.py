@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from evals.pipeline_fixtures import PipelineFixture
-from pipeline.producer.handler import handler
+from pipeline.producer.handler import handler, scheduled_minute
 
 
 class PreconditionFailed(RuntimeError):
@@ -96,6 +96,17 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(arguments["Key"], result["input_key"])
         self.assertEqual(arguments["IfNoneMatch"], "*")
         client.get_object.assert_not_called()
+
+    def test_runs_are_named_by_the_scheduled_minute(self) -> None:
+        for value in (
+            "2026-01-01T00:00:00Z",
+            "2026-01-01T00:00:43Z",
+            "2026-01-01T00:00:00.000Z",
+        ):
+            self.assertEqual(scheduled_minute(value), "2026-01-01T00:00:00Z")
+
+        with self.assertRaises(ValueError):
+            scheduled_minute(None)
 
     def test_existing_sdk_input_is_acknowledged_without_overwriting_it(
         self,

@@ -1,4 +1,5 @@
 import argparse
+from collections.abc import Sequence
 from pathlib import Path
 
 from monitor.definition import compile_definition
@@ -9,13 +10,15 @@ from .definition import flatten
 from .matching import MAX_BLOCK_BYTES, Matcher
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
+def main(arguments: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        prog="try-rule", description="Test your problems on some log text."
+    )
     parser.add_argument("--definition", type=Path, required=True)
     parser.add_argument("--log", required=True)
     parser.add_argument("--text", type=Path, required=True)
 
-    args = parser.parse_args()
+    args = parser.parse_args(arguments)
     compiled = compile_definition(load_yaml(args.definition))
     rules = {
         identifier: rule

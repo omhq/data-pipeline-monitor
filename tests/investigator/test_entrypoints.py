@@ -5,13 +5,8 @@ import tarfile
 import unittest
 from unittest.mock import Mock, patch
 
-from investigator.runtime import (
-    containers,
-    deploy,
-    deploy_executor,
-    deploy_plugin,
-    recovery,
-)
+from deploy import recovery
+from investigator.runtime import containers, deploy
 
 
 class EntrypointTests(unittest.TestCase):
@@ -59,47 +54,8 @@ class EntrypointTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Python 3.14"):
                 containers.verify_image_python(image)
 
-    def test_plugin_archive_excludes_host_aws_execution(
-        self,
-    ) -> None:
-        with tarfile.open(
-            fileobj=io.BytesIO(deploy_plugin.build_archive()), mode="r:gz"
-        ) as archive:
-            names = set(archive.getnames())
-
-        for package in (
-            "hermes_lab_aws",
-            "aws_cloudwatch",
-            "aws_cloudtrail",
-            "aws_sqs",
-            "aws_lambda",
-        ):
-            for filename in (
-                "__init__.py",
-                "client.py",
-                "tools.py",
-                "schemas.py",
-                "plugin.yaml",
-            ):
-                self.assertIn(
-                    f"investigator/tools/{package}/{filename}", names
-                )
-
-        self.assertIn("investigator/runtime/verify_plugin_image.py", names)
-        self.assertIn("tool_boundary/wire.py", names)
-        self.assertIn(
-            "investigator/capabilities/pipeline_health/tools/plugin.yaml",
-            names,
-        )
-        self.assertNotIn(
-            "investigator/capabilities/pipeline_health/extension.py", names
-        )
-        self.assertNotIn("tool_boundary/providers/aws.py", names)
-        self.assertNotIn("incidents/database.py", names)
-        self.assertTrue(all(".local" not in name for name in names))
-
     def test_host_archives_include_package_selection(self) -> None:
-        for builder in (deploy.build_archive, deploy_executor.build_archive):
+        for builder in (deploy.build_archive,):
             with (
                 self.subTest(builder=builder.__module__),
                 tarfile.open(

@@ -18,6 +18,7 @@ from .collection import collect_source
 from .definition import feeds
 from .reader import ConnectorReader
 from .registered import CONNECTORS
+from .registry import ConfiguredConnectors
 
 LOGGER = logging.getLogger(__name__)
 
@@ -52,35 +53,31 @@ def poll(
     return results
 
 
-def main() -> None:
-    configure_logging()
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--plan", type=Path, required=True)
-    parser.add_argument("--state", type=Path, required=True)
-    parser.add_argument("--validate-only", action="store_true")
-    args = parser.parse_args()
-    connectors = CONNECTORS.configure(json.loads(args.config.read_text()))
-    compiled = json.loads(args.plan.read_text())
+def authorized_feeds(
+    configuration: dict[str, Any], compiled: dict[str, Any]
+) -> ConfiguredConnectors:
+    connectors = CONNECTORS.configure(configuration)
 
     for feed in feeds(compiled):
         connectors.authorize(feed.source)
 
-    if args.validate_only:
-        LOGGER.info("Collection plan is valid.")
-        return
+    return connectors
 
-    os.umask(0o027)
-    args.state.mkdir(parents=True, exist_ok=True)
 
-    with exclusive_lock(args.state / ".poll.lock") as acquired:
+def run(
+    configuration: dict[str, Any], compiled: dict[str, Any], state: Path
+) -> dict[str, Any] | None:
+    """Collect once, or return None while another run holds the lock."""
+    connectors = authorized_feeds(configuration, compiled)
+    state.mkdir(parents=True, exist_ok=True)
+
+    with exclusive_lock(state / ".poll.lock") as acquired:
         if not acquired:
-            return
+            return None
 
-        with closing(store.connect(args.state / store.FILENAME)) as database:
+        with closing(store.connect(state / store.FILENAME)) as database:
             reader = ConnectorReader(
-                connectors,
-                CollectionAudit(args.state / "collection-audit.jsonl"),
+                connectors, CollectionAudit(state / "collection-audit.jsonl")
             )
             sources = poll(compiled, database, int(time.time()), reader)
 
@@ -93,10 +90,31 @@ def main() -> None:
 
         status = {"completed_at": completed_at, "sources": sources}
         install_bytes(
-            args.state / "last-poll.json",
-            json.dumps(status).encode(),
-            0o640,
+            state / "last-poll.json", json.dumps(status).encode(), 0o640
         )
+        return status
+
+
+def main() -> None:
+    configure_logging()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--plan", type=Path, required=True)
+    parser.add_argument("--state", type=Path, required=True)
+    parser.add_argument("--validate-only", action="store_true")
+    args = parser.parse_args()
+    configuration = json.loads(args.config.read_text())
+    compiled = json.loads(args.plan.read_text())
+
+    if args.validate_only:
+        authorized_feeds(configuration, compiled)
+        LOGGER.info("Collection plan is valid.")
+        return
+
+    os.umask(0o027)
+    status = run(configuration, compiled, args.state)
+
+    if status is not None:
         LOGGER.info("Collector poll completed. %s", json.dumps(status))
 
 

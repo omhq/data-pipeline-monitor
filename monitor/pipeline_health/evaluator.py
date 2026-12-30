@@ -1,5 +1,6 @@
 import hashlib
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 from .adapters import ADAPTERS
@@ -25,6 +26,18 @@ def delivery_check_id(
         f"{expectation.name}:{occurrence.identifier}"
     )
     return "health-" + hashlib.sha256(identity.encode()).hexdigest()[:32]
+
+
+def first_watched(pipeline: Pipeline, since: int) -> int:
+    """Start with the latest delivery due before the pipeline was added.
+
+    Older deliveries may predate the pipeline itself, so a missing one says
+    nothing about its health.
+    """
+    earlier = pipeline.schedule.occurrences(
+        since - pipeline.schedule.period_seconds, since
+    )
+    return max((item.scheduled_at for item in earlier), default=since)
 
 
 class DeliveryChecks:
@@ -92,13 +105,22 @@ class DeliveryChecks:
         )
 
     def due(
-        self, states: dict[str, tuple[int, str]], now: int
+        self,
+        states: dict[str, tuple[int, str]],
+        now: int,
+        watched_since: Mapping[str, int] | None = None,
     ) -> list[tuple[Pipeline, Expectation, Occurrence]]:
         candidates = []
 
         for pipeline in self.pipelines.values():
             start = now - LOOKBACK_SECONDS - pipeline.grace_seconds
             end = now - pipeline.grace_seconds
+
+            if watched_since is not None:
+                start = max(
+                    start,
+                    first_watched(pipeline, watched_since[pipeline.name]),
+                )
 
             for occurrence in pipeline.schedule.occurrences(start, end):
                 for expectation in pipeline.expectations:

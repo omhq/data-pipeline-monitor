@@ -1,10 +1,10 @@
 # Configuration
 
-One file, `pipelines.yaml`, tells Pipeline Monitor what healthy looks like. It
-lives in `/srv/hermes-lab/` on the runtime host.
+One file, `pipelines.yaml`, tells Data Pipeline Monitor what healthy looks like. It
+lives in `.local/monitor/config/` on your computer.
 
-After any change, run `sudo labctl restart`. Your file is checked first. If there
-is a mistake, the old settings keep running.
+After any change, run `make restart`, or `make deploy` for the EC2 server. Your file is
+checked first. If there is a mistake, the old settings keep running.
 
 ## A full example
 
@@ -17,7 +17,7 @@ logs:
   processor_logs:
     connector: cloudwatch_logs
     region: us-east-1
-    location: /aws/lambda/hermes-lab-loader
+    location: /aws/lambda/mock-s3-sqs-lambda-loader
 
 pipelines:
   daily_orders:
@@ -97,7 +97,8 @@ You can also add these to a log:
 
 Unless you add the rules below, a good event only means the file exists.
 
-Checks cover the last 24 hours. Missing files are checked again about once a
+The first check is for the latest delivery that was due when you added the pipeline.
+After that, checks cover the last 24 hours. Missing files are checked again about once a
 minute until they arrive. Files with a content problem are checked again about
 every ten minutes, in case you replace them.
 
@@ -160,7 +161,8 @@ your data.
 
 ### Every-minute example
 
-The sample pipeline names each file with a hash of its scheduled time:
+The [mock pipeline](SETUP.md#add-the-mock-pipeline) names each file with a hash of its
+scheduled time:
 
 ```yaml
 version: 1
@@ -169,7 +171,7 @@ pipelines:
     schedule:
       kind: interval
       every: 1m
-      anchor: "2026-10-30T09:00:43Z"
+      anchor: "2026-01-01T00:00:00Z"
     identity:
       kind: sha256
       timestamp_format: utc_seconds
@@ -185,8 +187,8 @@ pipelines:
         file: "{delivery_id}.json"
 ```
 
-`anchor` must be a real run time from your pipeline, including the seconds. See
-[set up the sample pipeline](OPERATIONS.md#set-up-the-sample-pipeline).
+`anchor` is any past run time. It sets the second each run is due. Runs before it are
+ignored.
 
 ### Expect a log line
 
@@ -198,13 +200,13 @@ logs:
   processor_logs:
     connector: cloudwatch_logs
     region: us-east-1
-    location: /aws/lambda/hermes-lab-loader
+    location: /aws/lambda/mock-s3-sqs-lambda-loader
 pipelines:
   synthetic_loader:
     schedule:
       kind: interval
       every: 1m
-      anchor: "2026-10-30T09:00:43Z"
+      anchor: "2026-01-01T00:00:00Z"
     identity:
       kind: sha256
       timestamp_format: utc_seconds
@@ -235,7 +237,7 @@ Logs can be slow, so it waits one more minute before deciding. Change that with
 If two pipelines share a log, each one gets its own events.
 
 To test a problem without waiting, see
-[try a log rule](OPERATIONS.md#try-a-log-rule).
+[change what is monitored](OPERATIONS.md#change-what-is-monitored).
 
 ## Notes for Hermes
 

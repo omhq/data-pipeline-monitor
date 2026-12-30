@@ -145,6 +145,15 @@ def produce(
     return result
 
 
+def scheduled_minute(value: object) -> str:
+    """Name each run by its minute, so its file name can be predicted."""
+    if not isinstance(value, str):
+        raise ValueError("A scheduled occurrence is required")
+
+    scheduled = datetime.fromisoformat(value).astimezone(timezone.utc)
+    return scheduled.strftime("%Y-%m-%dT%H:%M:00Z")
+
+
 def handler(
     event: dict[str, Any], context: LambdaContext | None
 ) -> dict[str, Any]:
@@ -173,7 +182,7 @@ def handler(
         return True
 
     return produce(
-        event,
+        {**event, "scheduled_at": scheduled_minute(event.get("scheduled_at"))},
         context.aws_request_id if context else uuid.uuid4().hex,
         put_input,
         float(os.environ.get("FAILURE_PROBABILITY", "0.2")),

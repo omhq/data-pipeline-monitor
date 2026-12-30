@@ -12,12 +12,11 @@ from aws_access.configuration import AccessPolicy, CredentialError
 from aws_access.provider import Authenticated, CredentialProvider
 from collector.execution import CollectionError
 from observations.console import configure_logging
-from observations.yaml import dump_yaml
 from tool_boundary.wire import ExecutionError
 
 from .deploy import PROJECT_ROOT
 from .notification_aws import NotificationConfig
-from .resource_configuration import RESOURCE_FIELDS, load_resources
+from .resource_configuration import load_resources
 
 DESTINATION = PROJECT_ROOT / ".local/docker"
 RESOURCE_CONFIG = PROJECT_ROOT / ".local/runtime.yaml"
@@ -151,20 +150,6 @@ def resolve_credentials(
     return provider.authenticate_exported(document, run_aws)
 
 
-def import_terraform(source: Path, destination: Path) -> None:
-    value = json.loads(source.read_bytes())
-
-    if type(value) is not dict:
-        raise LocalConfigurationError("Invalid Terraform resource output")
-
-    definition = {
-        "version": 1,
-        **{key: value[key] for key in RESOURCE_FIELDS if key in value},
-        "notifications": {"enabled": False},
-    }
-    write_private(destination, dump_yaml(definition))
-
-
 def configure(
     profile: str, source: Path, destination: Path, exported: Path
 ) -> None:
@@ -239,19 +224,14 @@ def main() -> None:
     parser.add_argument("--profile", required=True)
     parser.add_argument("--exported-credentials", type=Path, required=True)
     parser.add_argument("--config", type=Path, default=RESOURCE_CONFIG)
-    parser.add_argument("--terraform-output", type=Path)
     parser.add_argument("--destination", type=Path, default=DESTINATION)
     args = parser.parse_args()
 
     if not args.profile.strip() or args.profile == "default":
         parser.error("Select an explicit nondefault AWS profile")
-    if args.terraform_output is not None and args.action != "configure":
-        parser.error("--terraform-output requires configure")
 
     try:
         if args.action == "configure":
-            if args.terraform_output is not None:
-                import_terraform(args.terraform_output, args.config)
             if not args.config.is_file():
                 raise LocalConfigurationError(
                     "Create .local/runtime.yaml from runtime.example.yaml "

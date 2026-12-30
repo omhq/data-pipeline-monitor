@@ -154,7 +154,8 @@ def main() -> None:
     config = json.loads(
         subprocess.check_output(
             ["terraform", "output", "-json", "pipeline"],
-            cwd=Path(__file__).resolve().parents[1] / "infra/aws-pipeline",
+            cwd=Path(__file__).resolve().parents[1]
+            / "infra/pipelines/s3-sqs-lambda",
         )
     )
 

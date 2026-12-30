@@ -68,8 +68,28 @@ class History:
                 first_failure_at INTEGER,
                 recovered_at INTEGER
             );
+            CREATE TABLE IF NOT EXISTS watched (
+                pipeline TEXT PRIMARY KEY,
+                since INTEGER NOT NULL
+            );
         """)
         return database
+
+    def watch(self, pipelines: tuple[str, ...], now: int) -> dict[str, int]:
+        """Remember when each pipeline was added, until it is removed."""
+        with closing(self.connect()) as database, database:
+            placeholders = ",".join("?" for _ in pipelines)
+            database.execute(
+                f"DELETE FROM watched WHERE pipeline NOT IN ({placeholders})",
+                pipelines,
+            )
+            database.executemany(
+                "INSERT OR IGNORE INTO watched VALUES (?, ?)",
+                [(pipeline, now) for pipeline in pipelines],
+            )
+            return dict(
+                database.execute("SELECT pipeline, since FROM watched")
+            )
 
     def states(self, scopes: tuple[str, ...]) -> dict[str, tuple[int, str]]:
         if not scopes:

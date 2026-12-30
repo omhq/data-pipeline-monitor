@@ -126,7 +126,9 @@ class ReaderTests(unittest.TestCase):
         )
         self.assertEqual(environment["AWS_EC2_METADATA_DISABLED"], "true")
         self.assertEqual(environment["AWS_ACCESS_KEY_ID"], "temporary-id")
-        self.assertIn("hermes-lab", runner.call_args_list[2].args[0])
+        self.assertIn(
+            "data-pipeline-monitor", runner.call_args_list[2].args[0]
+        )
         self.assertEqual(runner.call_count, 6)
         self.assertNotIn("temporary-secret", str(audit.mock_calls))
 

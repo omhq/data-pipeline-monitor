@@ -1,0 +1,39 @@
+version: 1
+
+logs:
+  loader_logs:
+    connector: cloudwatch_logs
+    region: us-east-1
+    location: /aws/lambda/mock-s3-sqs-lambda-loader
+
+pipelines:
+  mock_s3_sqs_lambda:
+    # A file is due every minute, on the minute.
+    schedule:
+      kind: interval
+      every: 1m
+      anchor: "2026-01-01T00:00:00Z"
+    identity:
+      kind: sha256
+      timestamp_format: utc_seconds
+      length: 24
+    grace_period: 5m
+
+    expect:
+      output_arrived:
+        folder: pipeline_output
+        file: "{delivery_id}.json"
+
+    problems:
+      load_failed:
+        log: loader_logs
+        severity: error
+        match:
+          all:
+            - regex: '"pipeline"\s*:\s*"synthetic-loader"'
+            - regex: '"status"\s*:\s*"failed"'
+
+    related_files:
+      input:
+        folder: pipeline_input
+        file: "{delivery_id}.json"

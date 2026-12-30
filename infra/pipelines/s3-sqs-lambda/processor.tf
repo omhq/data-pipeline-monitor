@@ -57,7 +57,7 @@ data "archive_file" "processor" {
     for_each = toset(["__init__.py", "logging_config.py"])
     content {
       filename = "pipeline/${source.value}"
-      content  = file("${path.module}/../../pipeline/${source.value}")
+      content  = file("${path.module}/../../../pipeline/${source.value}")
     }
   }
 
@@ -71,7 +71,7 @@ data "archive_file" "processor" {
     ])
     content {
       filename = "processor/${source.value}"
-      content  = file("${path.module}/../../pipeline/processor/${source.value}")
+      content  = file("${path.module}/../../../pipeline/processor/${source.value}")
     }
   }
 }

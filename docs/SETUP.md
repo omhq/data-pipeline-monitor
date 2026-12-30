@@ -1,148 +1,160 @@
 # Setup
 
-Run commands from the project folder on your local machine unless a step says
-otherwise. Start locally. Move to EC2 when you want it running all the time.
+Data Pipeline Monitor is one container. Start it on your computer. Move it to EC2
+when you want it running all the time. Run every command here from the project
+folder on your computer.
 
-## Run locally
+It needs two files, both in `.local/monitor/config/`:
 
-You need Docker with Compose v2, Make, and AWS CLI v2. Give Docker at least 8 GB of
-memory and 4 CPUs. The logs and files it reads stay on AWS.
+| File | What it says |
+| --- | --- |
+| `pipelines.yaml` | What healthy looks like |
+| `access.yaml` | What the monitor may read on AWS |
 
-1. Create your settings file:
+Git ignores this folder.
+
+## Run on your computer
+
+You need Docker, Make, and AWS CLI v2. Your logs and files stay on AWS.
+
+1. Create the two files. This uses the YAML for the
+   [mock pipeline](#add-the-mock-pipeline). You can also
+   [write your own](OBSERVATION_CONFIG.md).
 
    ```bash
-   mkdir -p .local
-   cp runtime.example.yaml .local/runtime.yaml
+   mkdir -p .local/monitor/config
+   cp access.example.yaml .local/monitor/config/access.yaml
+   cp infra/pipelines/s3-sqs-lambda/pipelines.yaml .local/monitor/config/
    ```
 
-2. Fill in your account, region, bucket, and log group. To check for files, also
-   [name their S3 folder](ACCESS.md#approve-what-it-can-read).
+2. Fill in your account, bucket, and log group in `access.yaml`.
 
-3. Sign in to AWS if you need to, then start:
+3. Start it:
 
    ```bash
-   make configure AWS_PROFILE=YOUR_PROFILE
-   make up
+   make up AWS_PROFILE=YOUR_PROFILE
    ```
 
-   The first start takes a few minutes. Wait for `Local host installed with the
-   shared runtime services.`
-
-4. In a second terminal, check it:
+4. Check it:
 
    ```bash
    make status
    make events
    ```
 
-Then [set up your YAML](OBSERVATION_CONFIG.md). Run `make up` again after changing
-the code.
-
-The container needs Docker's privileged mode, because it runs its own services
-inside. It does not get access to your computer's Docker.
-
-## Turn on Hermes
-
-Hermes is the optional AI agent.
-
-1. Set `hermes_enabled: true` in `.local/runtime.yaml`. On EC2, set
-   `hermes_enabled = true` in `infra/aws-agent/terraform.tfvars` and apply the plan.
-2. Choose its [tools](ACCESS.md#hermes-tools).
-3. Locally, run `make configure AWS_PROFILE=YOUR_PROFILE` and `make up`. On EC2,
-   [install again](#install-or-update-the-server).
-4. Log in. Locally, run `make login`. On a new EC2 server, run:
-
-   ```bash
-   image=$(cat /srv/hermes-lab/code/investigator/runtime/image.txt)
-   docker run -it --rm -v /srv/hermes-lab/hermes:/opt/data \
-     "$image" auth add openai-codex --no-browser
-   sudo labctl start
-   ```
-
-   Follow the link it shows. You may need to allow device-code sign-in in your
-   ChatGPT security settings. Later, use `sudo labctl login`.
-
-To turn it off, set the value back to `false` and repeat step 3. Monitoring keeps
-running and Hermes data is kept.
-
 ## Run on EC2
 
-You also need Terraform 1.5.7 or newer, Python 3.14, and an SSH key pair. This
-creates AWS resources that cost money.
-
-There are two separate parts:
-
-| Folder | Creates |
-| --- | --- |
-| `infra/aws-agent` | The server that runs Pipeline Monitor |
-| `infra/aws-pipeline` | An optional sample pipeline to test with |
+You also need Terraform 1.5.7 or newer and an EC2 key pair. This creates AWS
+resources that cost money.
 
 ### Create the server
 
-1. Copy `infra/aws-agent/terraform.tfvars.example` to `terraform.tfvars` in the
-   same folder. Git ignores your copy.
-2. Fill it in. The file explains each setting. Use your own IP address for
-   `ssh_cidr`, ending in `/32`, and set `ami_id` to an Amazon Linux 2023 image you
-   have reviewed.
-3. Create a plan and read it. Check the account and that nothing unexpected is
+1. Copy `infra/monitor/terraform.tfvars.example` to `terraform.tfvars` in the same
+   folder and fill it in. Git ignores your copy. Use your own IP address for
+   `ssh_cidr`, ending in `/32`. Set `alert_email` to get alerts.
+
+2. Create a plan and read it. Check the account, and that nothing unexpected is
    replaced or deleted:
 
    ```bash
-   terraform -chdir=infra/aws-agent init
-   terraform -chdir=infra/aws-agent plan -out=agent.tfplan
+   terraform -chdir=infra/monitor init
+   terraform -chdir=infra/monitor plan -out=monitor.tfplan
    ```
 
-4. Apply it:
+3. Apply it:
 
    ```bash
-   terraform -chdir=infra/aws-agent apply agent.tfplan
+   terraform -chdir=infra/monitor apply monitor.tfplan
    ```
 
-Replacing the server can delete its data. [Back up](RECOVERY.md) first if a later
-plan says it will be replaced.
+4. Confirm the email from AWS, or you won't get alerts. You may also get an email
+   saying the monitor is not healthy. That is true until you install it.
 
-### Install or update the server
+Replacing the server deletes its events. [Back up](RECOVERY.md) first if a later plan
+says it will be replaced.
 
-First [connect to the server](OPERATIONS.md#connect-to-the-ec2-server) once, so its
-fingerprint is saved. Check that it is ready:
-
-```bash
-sudo cloud-init status --wait
-```
-
-Then, on your local machine:
+### Install or update the monitor
 
 ```bash
-python3.14 -m investigator.runtime.deploy --ssh-key ~/.ssh/experiment.pem \
-  --known-hosts .local/known_hosts --activate
+make deploy AWS_PROFILE=YOUR_PROFILE SSH_KEY=~/.ssh/YOUR_KEY.pem
 ```
 
-This keeps your data and YAML. If the monitor was paused, it stays paused. On the
-server, start and check it:
+This checks your `pipelines.yaml`, builds the image, stores it in your private AWS
+registry (ECR), and starts it on the server. The server gets its own `access.yaml`
+from Terraform. Your AWS sign-in never leaves your computer.
+
+Run the same command after changing the YAML or the code. Events are kept. If the new
+version doesn't start, the old one comes back.
+
+Then check it:
 
 ```bash
-sudo labctl start
-sudo labctl status
+make server ARGS="status" AWS_PROFILE=YOUR_PROFILE SSH_KEY=~/.ssh/YOUR_KEY.pem
 ```
 
-With Hermes on, [log in](#turn-on-hermes) before the first start.
+## Add the mock pipeline
 
-### Add the sample pipeline
+Each folder in `infra/pipelines` is one mock pipeline to test with. You can create and
+delete each one on its own.
 
-Copy `infra/aws-pipeline/terraform.tfvars.example` to `terraform.tfvars` and fill it
-in. Then plan, review, and apply:
+| Folder | What it does |
+| --- | --- |
+| `s3-sqs-lambda` | Writes a file to S3 every minute. A queue passes it to a loader. About one in five files is broken on purpose. |
+
+1. In `infra/pipelines/s3-sqs-lambda`, copy `terraform.tfvars.example` to
+   `terraform.tfvars` and fill it in. Set `pipeline_schedule_enabled = true` to start
+   making files right away.
+
+2. Plan, review, and apply:
+
+   ```bash
+   terraform -chdir=infra/pipelines/s3-sqs-lambda init
+   terraform -chdir=infra/pipelines/s3-sqs-lambda plan -out=pipeline.tfplan
+   terraform -chdir=infra/pipelines/s3-sqs-lambda apply pipeline.tfplan
+   ```
+
+3. Get its `bucket` and `log_group`:
+
+   ```bash
+   terraform -chdir=infra/pipelines/s3-sqs-lambda output -json pipeline
+   ```
+
+   Put them in `access.yaml`, or in `infra/monitor/terraform.tfvars` for EC2.
+
+4. Copy its `pipelines.yaml` into `.local/monitor/config/`. It is ready to use.
+
+Create the mock pipeline before the monitor, so the monitor doesn't report files that
+were never made.
+
+To delete it, empty its S3 bucket first, then run:
 
 ```bash
-terraform -chdir=infra/aws-pipeline init
-terraform -chdir=infra/aws-pipeline plan -out=pipeline.tfplan
-terraform -chdir=infra/aws-pipeline apply pipeline.tfplan
+terraform -chdir=infra/pipelines/s3-sqs-lambda destroy
 ```
 
-Put its bucket and log group in your monitor settings. You can find them with:
+## Hermes
 
-```bash
-terraform -chdir=infra/aws-pipeline output -json pipeline
-```
+Hermes is the optional AI agent. It is moving to its own containers. Until then it
+only runs on your computer, in an older container with its own copy of the monitor. It
+does not read the events of the monitor above, and it can't run on EC2.
 
-It starts switched off. See [the sample pipeline](OPERATIONS.md#the-sample-pipeline)
-to start it.
+1. Create its settings and fill them in. Set `hermes_enabled: true`:
+
+   ```bash
+   cp runtime.example.yaml .local/runtime.yaml
+   ```
+
+2. Choose its [tools](ACCESS.md#hermes-tools), then start it. Give Docker at least
+   8 GB of memory. It needs Docker's privileged mode.
+
+   ```bash
+   make hermes-configure AWS_PROFILE=YOUR_PROFILE
+   make hermes-up
+   ```
+
+3. In a second terminal, log in and start chatting:
+
+   ```bash
+   make hermes-login
+   make hermes-chat
+   ```

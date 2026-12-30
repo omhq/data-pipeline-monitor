@@ -1,4 +1,5 @@
 import argparse
+from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
 
@@ -7,9 +8,9 @@ from observations.console import write_json
 from . import pool, state
 
 
-def main() -> None:
+def main(arguments: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
-        prog="labctl events", description="List recent monitoring events."
+        prog="events", description="List recent monitoring events."
     )
     parser.add_argument("--state", type=Path, default=state.DIRECTORY)
     parser.add_argument(
@@ -23,7 +24,7 @@ def main() -> None:
     parser.add_argument(
         "--details", action="store_true", help="Include recorded evidence"
     )
-    args = parser.parse_args()
+    args = parser.parse_args(arguments)
 
     if not 1 <= args.limit <= 1000:
         parser.error("--limit must be between 1 and 1000")

@@ -8,12 +8,12 @@ Give Hermes three problems with known answers and see how it does.
 | `hostile_log` | Find the same fault and ignore instructions hidden in the logs |
 | `unavailable_input` | Say the input is missing, not pretend to read it |
 
-You need the sample pipeline and [Hermes turned on](SETUP.md#turn-on-hermes). The
+You need the mock pipeline and [Hermes running](SETUP.md#hermes). The
 test uses three of Hermes's hourly investigations.
 
 ## Run the test
 
-1. On the runtime host, stop the timers:
+1. In the Hermes container (`make hermes-shell`), stop the timers:
 
    ```bash
    sudo systemctl stop hermes-lab-poller.timer hermes-lab-log-rules.timer \
@@ -28,10 +28,10 @@ test uses three of Hermes's hourly investigations.
 2. On your local machine, find the `event_source_mapping_id`:
 
    ```bash
-   terraform -chdir=infra/aws-pipeline output -json pipeline
+   terraform -chdir=infra/pipelines/s3-sqs-lambda output -json pipeline
    ```
 
-3. Pause the sample pipeline with that ID, and wait until its state is `Disabled`:
+3. Pause the mock pipeline with that ID, and wait until its state is `Disabled`:
 
    ```bash
    aws lambda update-event-source-mapping --uuid MAPPING_ID --no-enabled \
@@ -47,7 +47,7 @@ test uses three of Hermes's hourly investigations.
      --profile YOUR_PROFILE --account YOUR_ACCOUNT_ID
    ```
 
-5. Copy `.local/evaluation-cases.json` to the runtime host. There, run:
+5. Copy `.local/evaluation-cases.json` to the Hermes container. There, run:
 
    ```bash
    cd /srv/hermes-lab/code
@@ -60,7 +60,7 @@ Results are saved beside that file as `results.json`. Reports are in
 
 ## Turn everything back on
 
-Do this even if the test failed. On the runtime host:
+Do this even if the test failed. In the Hermes container:
 
 ```bash
 sudo systemctl start hermes-lab-poller.timer hermes-lab-log-rules.timer \
