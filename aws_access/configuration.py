@@ -92,8 +92,6 @@ class AccessPolicy:
             is None
         ):
             raise CredentialError("invalid_configuration")
-        if source == "file" and principal_id is None:
-            raise CredentialError("invalid_configuration")
 
         return cls(
             account,

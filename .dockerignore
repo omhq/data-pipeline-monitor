@@ -24,6 +24,12 @@
 !tests/**
 !docs/
 !docs/*.md
+!deploy/
+!deploy/**
+!infra/
+!infra/pipelines/
+!infra/pipelines/*/
+!infra/pipelines/*/pipelines.yaml
 **/__pycache__
 **/*.pyc
 **/.hermes

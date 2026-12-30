@@ -2,7 +2,39 @@
 name: hermes-data-reliability
 
 services:
+  monitor:
+    build:
+      context: .
+      target: monitor
+    image: data-pipeline-monitor
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    volumes:
+      - data:/data
+      - type: bind
+        source: ./.local/monitor/config
+        target: /config
+        read_only: true
+        bind:
+          create_host_path: false
+    mem_limit: 1g
+    cpus: 1
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  # The optional Hermes agent still runs in its own older container, with its
+  # own copy of the monitor.
   runtime:
+    profiles: [hermes]
     build:
       context: .
       target: runtime
@@ -77,6 +109,7 @@ services:
     pids_limit: 256
 
 volumes:
+  data:
   runtime:
   observations:
   executor:

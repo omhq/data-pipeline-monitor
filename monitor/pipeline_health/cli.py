@@ -4,7 +4,7 @@ import logging
 import os
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -34,6 +34,8 @@ def tick(
     events: sqlite3.Connection,
     reader: EvidenceReader,
     clock: Callable[[], float] = time.time,
+    *,
+    watched_since: Mapping[str, int] | None = None,
 ) -> dict[str, Any]:
     """Run due checks, then record each result as history and an event."""
     end = time.monotonic() + CHECK_SECONDS
@@ -44,7 +46,7 @@ def tick(
     }
 
     for pipeline, expectation, occurrence in checks.due(
-        history.states(checks.scopes), int(clock())
+        history.states(checks.scopes), int(clock()), watched_since
     ):
         if time.monotonic() >= end:
             break
@@ -84,6 +86,47 @@ def tick(
     }
 
 
+def run(
+    approved: dict[str, Any],
+    compiled: dict[str, Any],
+    plan: dict[str, Any],
+    directory: Path,
+) -> dict[str, Any] | None:
+    """Run due checks once, or return None while another run is active."""
+    definition = parse(compiled)
+    config = with_collection(approved, definition, plan)
+
+    with exclusive_lock(directory / ".pipeline-health.lock") as acquired:
+        if not acquired:
+            return None
+
+        now = int(time.time())
+        checks = DeliveryChecks(definition, config)
+        history = History(directory / state.CHECKS_FILENAME)
+
+        with closing(pool.connect(directory / pool.FILENAME)) as events:
+            with events:
+                pool.prune(events, now)
+
+            status = tick(
+                checks,
+                history,
+                events,
+                HostReader.load(
+                    config, directory / store.FILENAME, Deadline(READ_SECONDS)
+                ),
+                watched_since=history.watch(tuple(checks.pipelines), now),
+            )
+
+        status["completed_at"] = int(time.time())
+        install_bytes(
+            directory / "last-pipeline-health.json",
+            json.dumps(status).encode(),
+            0o640,
+        )
+        return status
+
+
 def main() -> None:
     configure_logging()
     parser = argparse.ArgumentParser()
@@ -92,37 +135,15 @@ def main() -> None:
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--state", type=Path, required=True)
     args = parser.parse_args()
-    definition = parse(json.loads(args.definition.read_text()))
-    config = with_collection(
-        json.loads(args.config.read_text()),
-        definition,
-        json.loads(args.plan.read_text()),
-    )
     os.umask(0o027)
+    status = run(
+        json.loads(args.config.read_text()),
+        json.loads(args.definition.read_text()),
+        json.loads(args.plan.read_text()),
+        args.state,
+    )
 
-    with exclusive_lock(args.state / ".pipeline-health.lock") as acquired:
-        if not acquired:
-            return
-
-        with closing(pool.connect(args.state / pool.FILENAME)) as events:
-            with events:
-                pool.prune(events, int(time.time()))
-
-            status = tick(
-                DeliveryChecks(definition, config),
-                History(args.state / state.CHECKS_FILENAME),
-                events,
-                HostReader.load(
-                    config, args.state / store.FILENAME, Deadline(READ_SECONDS)
-                ),
-            )
-
-        status["completed_at"] = int(time.time())
-        install_bytes(
-            args.state / "last-pipeline-health.json",
-            json.dumps(status).encode(),
-            0o640,
-        )
+    if status is not None:
         LOGGER.info("Delivery checks completed. %s", json.dumps(status))
 
 

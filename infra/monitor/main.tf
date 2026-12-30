@@ -34,42 +34,42 @@ resource "aws_key_pair" "imported" {
   public_key = file(pathexpand(var.ssh_public_key_path))
 }
 
-resource "aws_vpc" "lab" {
+resource "aws_vpc" "monitor" {
   cidr_block           = "10.73.0.0/24"
   enable_dns_support   = true
   enable_dns_hostnames = true
   tags                 = { Name = var.project_name }
 }
 
-resource "aws_subnet" "lab" {
-  vpc_id            = aws_vpc.lab.id
+resource "aws_subnet" "monitor" {
+  vpc_id            = aws_vpc.monitor.id
   cidr_block        = "10.73.0.0/26"
   availability_zone = sort(data.aws_availability_zones.available.names)[0]
   tags              = { Name = "${var.project_name}-public" }
 }
 
-resource "aws_internet_gateway" "lab" {
-  vpc_id = aws_vpc.lab.id
+resource "aws_internet_gateway" "monitor" {
+  vpc_id = aws_vpc.monitor.id
 }
 
-resource "aws_route_table" "lab" {
-  vpc_id = aws_vpc.lab.id
+resource "aws_route_table" "monitor" {
+  vpc_id = aws_vpc.monitor.id
 
   route {
     cidr_block = "0.0.0.0/0"
-    gateway_id = aws_internet_gateway.lab.id
+    gateway_id = aws_internet_gateway.monitor.id
   }
 }
 
-resource "aws_route_table_association" "lab" {
-  subnet_id      = aws_subnet.lab.id
-  route_table_id = aws_route_table.lab.id
+resource "aws_route_table_association" "monitor" {
+  subnet_id      = aws_subnet.monitor.id
+  route_table_id = aws_route_table.monitor.id
 }
 
 resource "aws_security_group" "host" {
   name_prefix = "${var.project_name}-"
-  description = "SSH from the operator and outbound HTTPS for packages and APIs"
-  vpc_id      = aws_vpc.lab.id
+  description = "SSH from the operator and outbound HTTPS"
+  vpc_id      = aws_vpc.monitor.id
 }
 
 resource "aws_vpc_security_group_ingress_rule" "ssh" {
@@ -83,32 +83,32 @@ resource "aws_vpc_security_group_ingress_rule" "ssh" {
 
 resource "aws_vpc_security_group_egress_rule" "https" {
   security_group_id = aws_security_group.host.id
-  description       = "Outbound HTTPS for AWS, model APIs, and image/package downloads"
+  description       = "Outbound HTTPS for AWS, packages, and images"
   cidr_ipv4         = "0.0.0.0/0"
   from_port         = 443
   to_port           = 443
   ip_protocol       = "tcp"
 }
 
-resource "aws_instance" "hermes" {
+resource "aws_instance" "monitor" {
   ami                         = var.ami_id != null ? var.ami_id : data.aws_ami.amazon_linux[0].id
   instance_type               = var.instance_type
-  subnet_id                   = aws_subnet.lab.id
+  subnet_id                   = aws_subnet.monitor.id
   vpc_security_group_ids      = [aws_security_group.host.id]
   associate_public_ip_address = true
   key_name                    = var.ssh_key_name != null ? data.aws_key_pair.existing[0].key_name : try(aws_key_pair.imported[0].key_name, null)
-  iam_instance_profile        = aws_iam_instance_profile.hermes.name
+  iam_instance_profile        = aws_iam_instance_profile.monitor.name
   user_data                   = file("${path.module}/bootstrap.sh")
   user_data_replace_on_change = true
 
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required"
-    http_put_response_hop_limit = 2
+    http_put_response_hop_limit = 2 # Lets the container use the server's role.
     instance_metadata_tags      = "disabled"
   }
 
-  # Avoid surplus CPU-credit charges in this inexpensive lab.
+  # Avoid surplus CPU-credit charges on this small server.
   credit_specification {
     cpu_credits = "standard"
   }
@@ -127,8 +127,8 @@ resource "aws_instance" "hermes" {
     }
   }
 
-  tags = { Name = "${var.project_name}-hermes" }
+  tags = { Name = var.project_name }
 
   # Cloud-init needs the route and outbound rule to download packages.
-  depends_on = [aws_route_table_association.lab, aws_vpc_security_group_egress_rule.https]
+  depends_on = [aws_route_table_association.monitor, aws_vpc_security_group_egress_rule.https]
 }

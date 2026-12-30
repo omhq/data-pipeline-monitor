@@ -117,6 +117,7 @@ def run_json(
                 for marker, code in (
                     (b"(AccessDenied", "access_denied"),
                     (b"(NoSuchKey)", "not_found"),
+                    (b"(ResourceNotFoundException)", "not_found"),
                     (b"(ExpiredToken", "credentials_expired"),
                     (b"(Throttling", "throttled"),
                 ):
@@ -126,7 +127,8 @@ def run_json(
                 raise CollectionError("aws_failure")
 
             try:
-                response = decode_json(buffers["stdout"])
+                # Some successful writes, such as a metric, print nothing.
+                response = decode_json(buffers["stdout"].strip() or b"{}")
             except ValueError:
                 raise CollectionError("invalid_aws_response") from None
 

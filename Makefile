@@ -2,73 +2,99 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 COMPOSE := docker compose
+MONITOR := $(COMPOSE) exec monitor /opt/monitor/bin/python -m monitor
+HERMES := $(COMPOSE) --profile hermes
 CONFIG_SOURCE ?=
-FROM_TERRAFORM ?=
 ARGS ?=
+export AWS_PROFILE SSH_KEY
 
-.PHONY: help configure credentials build up start stop down restart status events logs login chat shell test check format dev
+.PHONY: help credentials config up down restart status events logs \
+	deploy server server-logs server-start server-stop server-ssh \
+	hermes-configure hermes-up hermes-down hermes-status hermes-login \
+	hermes-chat hermes-shell test check format dev
 
 help:
 	@printf '%s\n' \
-	  'make configure AWS_PROFILE=YOUR_PROFILE  Configure an explicit profile and local resources' \
-	  'make up                               Run with live logs; Ctrl+C stops the local containers' \
-	  'make events                           List monitoring events (ARGS="--level bad")' \
-	  'make status | logs | shell            Inspect the local runtime host' \
-	  'make stop | start | restart            Control the shared runtime services' \
-	  'make down                             Stop the host; keep all saved state' \
-	  'make credentials AWS_PROFILE=YOUR_PROFILE  Refresh the selected AWS credentials' \
-	  'make login | chat                     Use optional Hermes when hermes_enabled is true' \
-	  'make test | check                     Run tests or checks in disposable containers' \
-	  'make format                           Format and fix lint in a disposable container' \
-	  'make dev ARGS="python --version"        Run an ad hoc command in a disposable container'
-
-configure:
-	@test -n "$(AWS_PROFILE)" || { echo 'Set AWS_PROFILE explicitly.' >&2; exit 1; }
-	@bash investigator/runtime/local-setup.sh configure "$(AWS_PROFILE)" "$(CONFIG_SOURCE)" "$(FROM_TERRAFORM)"
+	  'On your computer:' \
+	  '  make up AWS_PROFILE=YOUR_PROFILE           Start the monitor in the background' \
+	  '  make status | events | logs                See how it is doing (ARGS="--level bad")' \
+	  '  make restart                               Use your changed YAML' \
+	  '  make down                                  Stop it and keep its data' \
+	  '  make credentials AWS_PROFILE=YOUR_PROFILE  Renew its AWS sign-in' \
+	  'On the EC2 server (add AWS_PROFILE=... SSH_KEY=...):' \
+	  '  make deploy                                Install or update the monitor' \
+	  '  make server ARGS="status"                  Run a monitor command there' \
+	  '  make server-logs | server-stop | server-start | server-ssh' \
+	  'Development:' \
+	  '  make test | check | format                 Run in disposable containers' \
+	  '  make dev ARGS="python --version"           Run any command in one'
 
 credentials:
-	@test -n "$(AWS_PROFILE)" || { echo 'Set AWS_PROFILE explicitly.' >&2; exit 1; }
-	@bash investigator/runtime/local-setup.sh credentials "$(AWS_PROFILE)"
-	@if $(COMPOSE) ps --status running --services | grep -qx runtime; then \
-	  $(COMPOSE) exec -T runtime /opt/hermes-lab-collector/bin/python -m investigator.runtime.local_host --credentials-only; \
-	fi
+	@deploy/credentials.sh
 
-build:
-	$(COMPOSE) build runtime
+config:
+	@test -f .local/monitor/config/access.yaml -a -f .local/monitor/config/pipelines.yaml || { echo 'Create access.yaml and pipelines.yaml in .local/monitor/config first. See docs/SETUP.md.' >&2; exit 1; }
+	$(COMPOSE) run --rm --build --no-deps monitor check
 
-up:
-	@test -f .local/docker/investigator.json -a -f .local/docker/operations.json -a -f .local/docker/aws-credentials.json || { echo 'Run make configure AWS_PROFILE=YOUR_PROFILE first.' >&2; exit 1; }
-	$(COMPOSE) up --build --force-recreate runtime
-
-start:
-	$(COMPOSE) exec runtime labctl start $(ARGS)
-
-stop:
-	$(COMPOSE) exec runtime labctl pause
+up: credentials config
+	$(COMPOSE) up --build --detach --wait monitor
 
 down:
 	$(COMPOSE) down
 
-restart:
-	$(COMPOSE) exec runtime labctl restart $(ARGS)
+restart: config
+	$(COMPOSE) up --detach --force-recreate --wait monitor
 
 status:
-	$(COMPOSE) exec runtime labctl status
+	@$(MONITOR) status
 
 events:
-	$(COMPOSE) exec runtime labctl events $(ARGS)
+	@$(MONITOR) events $(ARGS)
 
 logs:
-	$(COMPOSE) exec runtime journalctl -f -u 'hermes-lab-*' -u hermes-local-host.service $(ARGS)
+	$(COMPOSE) logs --follow monitor
 
-login:
-	$(COMPOSE) exec runtime labctl login
+deploy:
+	@deploy/server.sh deploy
 
-chat:
-	$(COMPOSE) exec runtime labctl chat $(ARGS)
+server:
+	@deploy/server.sh monitor $(or $(ARGS),status)
 
-shell:
-	$(COMPOSE) exec runtime bash
+server-logs:
+	@deploy/server.sh logs
+
+server-start:
+	@deploy/server.sh start
+
+server-stop:
+	@deploy/server.sh stop
+
+server-ssh:
+	@deploy/server.sh ssh
+
+# The optional agent keeps its older local container for now.
+hermes-configure:
+	@test -n "$(AWS_PROFILE)" || { echo 'Set AWS_PROFILE explicitly.' >&2; exit 1; }
+	@bash investigator/runtime/local-setup.sh configure "$(AWS_PROFILE)" "$(CONFIG_SOURCE)"
+
+hermes-up:
+	@test -f .local/docker/investigator.json || { echo 'Run make hermes-configure AWS_PROFILE=YOUR_PROFILE first.' >&2; exit 1; }
+	$(HERMES) up --build --force-recreate runtime
+
+hermes-down:
+	$(HERMES) stop runtime
+
+hermes-status:
+	$(HERMES) exec runtime labctl status
+
+hermes-login:
+	$(HERMES) exec runtime labctl login
+
+hermes-chat:
+	$(HERMES) exec runtime labctl chat $(ARGS)
+
+hermes-shell:
+	$(HERMES) exec runtime bash
 
 test:
 	$(COMPOSE) build test
@@ -78,7 +104,7 @@ check:
 	$(COMPOSE) build test
 	$(COMPOSE) run --rm --no-deps test python -m ruff format --no-cache --check .
 	$(COMPOSE) run --rm --no-deps test python -m ruff check --no-cache .
-	$(COMPOSE) run --rm --no-deps -e PYTHONPYCACHEPREFIX=/tmp/hermes-pycache test python -m compileall -q aws_access observations collector incidents tool_boundary monitor investigator pipeline evals tests
+	$(COMPOSE) run --rm --no-deps -e PYTHONPYCACHEPREFIX=/tmp/hermes-pycache test python -m compileall -q aws_access observations collector incidents tool_boundary monitor investigator pipeline deploy evals tests
 
 format:
 	$(COMPOSE) build test

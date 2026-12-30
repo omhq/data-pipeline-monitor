@@ -4,6 +4,7 @@ import os
 import time
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 from monitor import pool
 from observations import store
@@ -12,6 +13,41 @@ from observations.files import exclusive_lock, install_bytes
 
 from .consumer import consume
 from .definition import validate
+
+
+def run(
+    definition: dict[str, Any], plan: dict[str, Any], state: Path
+) -> dict[str, Any] | None:
+    """Apply the rules once, or return None while another run is active."""
+    with exclusive_lock(state / ".log-rules.lock") as acquired:
+        if not acquired:
+            return None
+
+        path = state / store.FILENAME
+        now = int(time.time())
+        status: dict[str, Any]
+
+        if not path.exists():
+            status = {
+                "status": "awaiting_collection",
+                "records_processed": 0,
+                "events_emitted": 0,
+            }
+        else:
+            with (
+                closing(store.connect(path)) as observations,
+                closing(pool.connect(state / pool.FILENAME)) as events,
+            ):
+                with events:
+                    pool.prune(events, now)
+
+                status = consume(definition, plan, observations, events, now)
+
+        status["completed_at"] = int(time.time())
+        install_bytes(
+            state / "last-log-rules.json", json.dumps(status).encode(), 0o640
+        )
+        return status
 
 
 def main() -> None:
@@ -29,36 +65,7 @@ def main() -> None:
         return
 
     os.umask(0o027)
-
-    with exclusive_lock(args.state / ".log-rules.lock") as acquired:
-        if not acquired:
-            return
-
-        path = args.state / store.FILENAME
-        now = int(time.time())
-
-        if not path.exists():
-            status = {
-                "status": "awaiting_collection",
-                "records_processed": 0,
-                "events_emitted": 0,
-            }
-        else:
-            with (
-                closing(store.connect(path)) as observations,
-                closing(pool.connect(args.state / pool.FILENAME)) as events,
-            ):
-                with events:
-                    pool.prune(events, now)
-
-                status = consume(definition, plan, observations, events, now)
-
-        status["completed_at"] = int(time.time())
-        install_bytes(
-            args.state / "last-log-rules.json",
-            json.dumps(status).encode(),
-            0o640,
-        )
+    run(definition, plan, args.state)
 
 
 if __name__ == "__main__":

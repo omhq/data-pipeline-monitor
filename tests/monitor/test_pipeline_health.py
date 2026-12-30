@@ -13,7 +13,7 @@ from evals.pipeline_fixtures import PipelineFixture
 from monitor import pool
 from monitor.pipeline_health import cli
 from monitor.pipeline_health.definition import parse
-from monitor.pipeline_health.evaluator import DeliveryChecks
+from monitor.pipeline_health.evaluator import DeliveryChecks, first_watched
 from monitor.pipeline_health.evidence import EvidenceUnavailable
 from monitor.pipeline_health.history import History
 from monitor.pipeline_health.reader import HostReader
@@ -212,6 +212,27 @@ class DeliveryCheckTests(EngineCase):
             self.assertNotEqual(self.check()["check_id"], original)
             self.assertEqual(self.history.states(self.checks.scopes), {})
 
+    def test_deliveries_before_the_pipeline_was_added_are_skipped(
+        self,
+    ) -> None:
+        names = tuple(self.checks.pipelines)
+        since = self.history.watch(names, self.now)
+        self.assertEqual(self.history.watch(names, self.now + 60), since)
+
+        for name, pipeline in self.checks.pipelines.items():
+            first = first_watched(pipeline, since[name])
+            self.assertLessEqual(first, self.now)
+            self.assertGreater(
+                first, self.now - pipeline.schedule.period_seconds - 1
+            )
+
+        due = self.checks.due({}, self.now, since)
+        self.assertLessEqual(len(due), len(self.checks.due({}, self.now)))
+        self.history.watch((), self.now + 60)
+        self.assertEqual(
+            self.history.watch(names, self.now + 90)[names[0]], self.now + 90
+        )
+
     def test_expectations_have_independent_identities(self) -> None:
         definition = copy.deepcopy(self.definition)
         expect = definition["pipelines"]["daily_orders"]["expect"]
@@ -231,7 +252,7 @@ class DeliveryCheckTests(EngineCase):
             with self.subTest(timestamp_format=timestamp_format):
                 fixture = PipelineFixture()
                 produced = fixture.produce(
-                    occurrence="2026-10-30T09:00:43" + suffix
+                    occurrence="2026-10-30T09:00:00" + suffix
                 )
                 definition = copy.deepcopy(self.examples[1])
                 definition["pipelines"]["synthetic_loader"]["identity"][
@@ -244,11 +265,11 @@ class DeliveryCheckTests(EngineCase):
                         tuple(key for key in saved if key.startswith(prefix)),
                     )
                 )
-                missing = self.check("2026-10-30T09:00:43Z")
+                missing = self.check("2026-10-30T09:00:00Z")
                 self.assertEqual(missing["status"], "fail")
                 self.assertEqual(missing["delivery_id"], produced["run_id"])
                 fixture.process([fixture.message(produced["input_key"])])
-                present = self.check("2026-10-30T09:00:43Z")
+                present = self.check("2026-10-30T09:00:00Z")
                 self.assertEqual(present["status"], "pass")
 
     def test_invalid_definitions_are_rejected(self) -> None:

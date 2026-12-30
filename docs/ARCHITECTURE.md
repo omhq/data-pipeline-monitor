@@ -1,11 +1,12 @@
 # How it works
 
-Pipeline Monitor does three things, over and over:
+Data Pipeline Monitor does four things, over and over:
 
 1. **Collect** new logs from AWS.
 2. **Check** them against your rules, and check that expected data arrived
    and looks right.
 3. **Record** the result as a good, warning, or bad event.
+4. **Alert** you by email when something is bad, if you turned that on.
 
 ```mermaid
 flowchart LR
@@ -15,13 +16,21 @@ flowchart LR
     files["S3 files"] --> checks
     rules --> pool[("Events")]
     checks --> pool
-    pool --> you["labctl events"]
-    pool -.->|optional| hermes["Hermes"]
-    hermes -.-> reports["Reports and email"]
+    pool --> you["make events"]
+    pool --> email["Email alerts"]
 ```
 
-Each part runs on its own timer. If one fails, the others keep going. It runs on
-an EC2 server or in Docker on your local machine, and works the same way in both.
+It is one program in one container, and it works the same on your computer and on EC2.
+Every 15 seconds it goes through the steps in order. If one step fails, it still does
+the others.
+
+| Where | What is there |
+| --- | --- |
+| `/config` | Your `pipelines.yaml` and `access.yaml`. The monitor can't change them. |
+| `/data` | Saved logs, events, and checks. Kept when you update. |
+
+On EC2, it also tells AWS once a minute that it is healthy. If that stops, AWS emails
+you.
 
 ## Events
 
@@ -31,18 +40,19 @@ details behind it.
 - The same problem is not reported twice. A late file gets one bad event, then
   one good event when it arrives.
 - Events are kept for seven days.
-- No events does not mean all is well. Use `labctl status` to check that the
+- No events does not mean all is well. Use `make status` to check that the
   monitor itself is running.
 
 ## Hermes
 
-Hermes is optional. When on, it:
+Hermes is optional. It is moving to its own containers, and for now it
+[runs separately](SETUP.md#hermes) with its own copy of the monitor. When on, it:
 
 1. Reads new warning and bad events, starting with the last 24 hours.
 2. Looks at approved logs and files to find the cause.
 3. Writes a report with its evidence, what it is unsure about, and a next step.
 
-You can also ask it questions with `labctl chat`. Hermes only reads. It never
+You can also ask it questions with `make hermes-chat`. Hermes only reads. It never
 fixes or changes anything. If it stops, monitoring carries on.
 
 ## Limits
@@ -67,10 +77,12 @@ When storage is full, the monitor reports a problem instead of deleting data ear
 | `observations/` | Stores logs |
 | `monitor/` | Rules, checks, and events |
 | `aws_access/` | Signs in to AWS |
-| `investigator/` | Hermes, plus installing and running everything |
+| `investigator/` | Hermes, and its older container |
 | `incidents/` | Hermes work queue |
 | `tool_boundary/` | Controls what Hermes can read |
-| `pipeline/` | Code for the sample pipeline in `infra/pipelines/s3-sqs-lambda` |
+| `pipeline/` | Code for the mock pipeline in `infra/pipelines/s3-sqs-lambda` |
+| `deploy/` | Puts the monitor on EC2, backs it up, and restores it |
+| `infra/` | Terraform for the EC2 server and the mock pipelines |
 
 The first four never depend on the Hermes code.
 

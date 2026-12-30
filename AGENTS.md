@@ -8,8 +8,8 @@ the user's current instructions take precedence.
 - The product is a pipeline monitoring engine: YAML describes a healthy pipeline
   and the engine emits good, warning, and bad events. Hermes is an optional
   reader of that event pool.
-- Keep `monitor/`, `collector/`, `observations/`, and `aws_access/` free of
-  `incidents`, `tool_boundary`, and `investigator` imports. Installing, running,
+- Keep `monitor/`, `collector/`, `observations/`, `aws_access/`, and `deploy/` free
+  of `incidents`, `tool_boundary`, and `investigator` imports. Installing, running,
   and operating the engine must not need Hermes or its containers.
 - Build reproducible examples for failed, late, missing, or incorrect
   data, pipeline failures, and unavailable dependencies. Follow related
@@ -102,17 +102,15 @@ prompts, interfaces, configuration, deployment code, and docs together.
 - Put daily commands in `docs/OPERATIONS.md`, provisioning in `docs/SETUP.md`,
   component responsibilities and behavior in `docs/ARCHITECTURE.md`, and
   recovery in `docs/RECOVERY.md`.
-- Say where commands run: "your local machine" for your computer, "runtime
-  host" for the deployed collector/investigator environment. Use EC2 only
-  for infrastructure-specific details. Keep command blocks small and copyable;
+- Say where commands run: "your computer" or "the server" (the EC2 host). Keep command blocks small and copyable;
   avoid repeated instructions.
 - Address the reader as "you"; use "user" for the role. Call stored incidents
   and progress the "database" or "saved state."
 - Describe inputs, outputs, behavior, and constraints. Keep task histories,
   brainstorming, and unverified live-service claims out of the README and guides.
-- Use `pipeline-monitor` for the project/repository and "Pipeline Monitor" in
-  prose. "Hermes" means only the optional agent. Preserve existing `hermes-lab`
-  AWS identities, services, plugins, and paths, plus website branding. Keep the
+- Use `data-pipeline-monitor` for the project/repository and "Data Pipeline
+  Monitor" in prose. "Hermes" means only the optional agent. The name `hermes-lab` remains
+  only inside the agent's own services, plugins, and paths. Keep the
   Compose project name `hermes-data-reliability`, which owns local volumes.
   Do not rename them with a blanket replacement.
 - Keep durable decisions in these guides. No task scratchpads or notes-reset
@@ -120,6 +118,8 @@ prompts, interfaces, configuration, deployment code, and docs together.
 
 ## Runtime and infrastructure
 
+- The monitor is one ordinary container: one process, no Docker or systemd
+  inside, no added privileges. It reads `/config` and writes only `/data`.
 - Bound automatic work, retries, and resource use with trusted policy.
   Coordination and limits may change; state updates and published results must
   stay consistent.
@@ -136,7 +136,7 @@ prompts, interfaces, configuration, deployment code, and docs together.
 - Keep OAuth, SSH keys, findings, Terraform state/plans, and personal config out
   of Git. Never print credentials or raw provider errors.
 - Personal AWS profile names/account IDs belong only in ignored
-  `terraform.tfvars` files under `infra/aws-agent/` and `infra/pipelines/`.
+  `terraform.tfvars` files under `infra/monitor/` and `infra/pipelines/`.
   Use placeholders elsewhere and derive identifiers from Terraform outputs.
 - Use the intended AWS profile and account allowlist, never your local
   machine's default profile.
@@ -159,4 +159,4 @@ git diff --check
 Apply style fixes with `make format`, then inspect the diff. Validate the current
 implementation directly; regression tests are not required. For Terraform
 changes, run `terraform fmt -check` and `terraform validate` in each changed
-folder: `infra/aws-agent/` or a pipeline under `infra/pipelines/`.
+folder: `infra/monitor/` or a pipeline under `infra/pipelines/`.

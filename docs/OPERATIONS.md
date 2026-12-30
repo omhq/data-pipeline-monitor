@@ -1,76 +1,70 @@
 # Daily use
 
-“Your local machine” is your computer. The “runtime host” is where the monitor
-runs: the EC2 server, or the local Docker container.
+Run these from the project folder on your computer.
 
 ## Main commands
 
-| Do this | Local | On the runtime host |
+| Do this | On your computer | On the EC2 server |
 | --- | --- | --- |
-| See if it is healthy | `make status` | `sudo labctl status` |
-| See events | `make events` | `sudo labctl events` |
-| Pause | `make stop` | `sudo labctl pause` |
-| Start again | `make start` | `sudo labctl start` |
-| Restart after a YAML change | `make restart` | `sudo labctl restart` |
-| Chat with Hermes | `make chat` | `sudo labctl chat` |
+| See if it is healthy | `make status` | `make server ARGS="status"` |
+| See events | `make events` | `make server ARGS="events"` |
+| See its messages | `make logs` | `make server-logs` |
+| Stop | `make down` | `make server-stop` |
+| Start | `make up` | `make server-start` |
+| Use a changed YAML | `make restart` | `make deploy` |
 
-Locally, `make up` starts everything, Ctrl+C or `make down` stops it, and `make shell`
-opens the runtime host.
+`make up`, `make deploy`, and `make server` need your AWS profile. The server ones also
+need your key. To avoid typing them each time, set them once in your terminal:
 
-Pausing does not stop your pipelines or your AWS costs.
+```bash
+export AWS_PROFILE=YOUR_PROFILE SSH_KEY=~/.ssh/YOUR_KEY.pem
+```
+
+Stopping the monitor does not stop your pipelines or your AWS costs.
 
 ## Read events
 
 ```bash
-sudo labctl events --level bad
-sudo labctl events --subject daily_orders --details
+make events ARGS="--level bad"
+make events ARGS="--subject daily_orders --details"
 ```
 
-Use `--limit 50` to see more. Locally, use `make events ARGS="--level bad"`.
+Add `--limit 50` to see more. On the server, use
+`make server ARGS="events --level bad"`.
+
+## Alerts
+
+On EC2, set `alert_email` in `infra/monitor/terraform.tfvars`, apply the plan, and
+confirm the email from AWS. You get an email when:
+
+- a pipeline has a bad event, or recovers from one. The first comes right away. After
+  that you get at most one an hour, with everything new in it.
+- the monitor stops, or can't do its job.
+- the server is down, or a backup fails.
+
+Warnings are saved as events but not emailed. Stopping the monitor yourself also sends
+an email.
+
+To get pipeline alerts from your own computer too, set `alert_topic_arn` in
+`access.yaml`.
 
 ## Change what is monitored
 
-On the runtime host, edit the [YAML file](OBSERVATION_CONFIG.md) and restart:
+Edit `.local/monitor/config/pipelines.yaml`, then run `make restart`, or `make deploy`
+for the server. Your file is checked first. If there is a mistake, the monitor keeps
+running with the old one.
+
+To test your `problems` on some log text:
 
 ```bash
-sudoedit /srv/hermes-lab/pipelines.yaml
-sudo labctl restart
+docker compose run --rm -v "$PWD/example-log.txt:/log.txt:ro" monitor \
+  try-rule --log loader_logs --text /log.txt
 ```
-
-In the local container, use any editor inside `make shell`. Restarting ends any
-open Hermes chat.
-
-### Try a log rule
-
-Save some log text in a file on the runtime host and test your `problems` on it:
-
-```bash
-cd /srv/hermes-lab/code
-/srv/hermes-lab/collector-venv-py314/bin/python -m monitor.log_rules.preview \
-  --definition /srv/hermes-lab/pipelines.yaml \
-  --log processor_logs --text /tmp/example-log.txt
-```
-
-## Ask Hermes
-
-This needs [Hermes turned on](SETUP.md#turn-on-hermes). Try:
-
-> Find failed loads in the last two hours and explain why they failed.
-
-```bash
-sudo labctl chat --lookback-hours 6
-```
-
-Type `/exit` to leave. Automatic investigations wait while you chat.
-
-Hermes reports are in `/srv/hermes-lab/findings/reports/`. To get them by email on
-EC2, set `alert_email` in the agent `terraform.tfvars`, apply the plan,
-[deploy](SETUP.md#install-or-update-the-server), and confirm the email from AWS.
-Monitoring events are not emailed.
 
 ## Renew your AWS sign-in
 
-If reading AWS stops working locally, your sign-in may have expired:
+The monitor on your computer uses a copy of your sign-in, which can expire. The server
+has its own and never needs this.
 
 ```bash
 aws sso login --profile YOUR_PROFILE
@@ -79,48 +73,21 @@ make credentials AWS_PROFILE=YOUR_PROFILE
 
 Skip the first line if you don't use AWS SSO.
 
-## Connect to the EC2 server
+## Turn the server off and on
 
-On your local machine, from the project folder, find the address:
-
-```bash
-lab_instance_id=$(terraform -chdir=infra/aws-agent output -raw instance_id)
-lab_ip=$(aws ec2 describe-instances \
-  --profile YOUR_PROFILE --region us-east-1 \
-  --instance-ids "$lab_instance_id" \
-  --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
-```
-
-Then connect:
-
-```bash
-mkdir -p .local
-ssh -i ~/.ssh/experiment.pem \
-  -o IdentitiesOnly=yes \
-  -o UserKnownHostsFile=.local/known_hosts \
-  -o StrictHostKeyChecking=yes \
-  "ec2-user@$lab_ip"
-```
-
-The first time, use `StrictHostKeyChecking=ask` and compare the fingerprint with
-the one in the EC2 console's system log. If it times out, check that `ssh_cidr`
-still matches your IP address.
-
-### Turn the server off and on
-
-Run `sudo labctl pause` on the server first. Then, on your local machine:
+You pay for the server while it is on, and for its disk while it is off.
 
 ```bash
 aws ec2 stop-instances --profile YOUR_PROFILE --region us-east-1 \
-  --instance-ids "$lab_instance_id"
+  --instance-ids "$(terraform -chdir=infra/monitor output -raw instance_id)"
 ```
 
-Use `start-instances` to turn it back on. The address may change. Connect again and
-run `sudo labctl start`. You still pay for the disk while it is off.
+Use `start-instances` to turn it back on. The monitor starts by itself. You get an
+email that it is down.
 
-## The sample pipeline
+## The mock pipeline
 
-To start or stop creating sample data, set `pipeline_schedule_enabled` in
+To start or stop making files, set `pipeline_schedule_enabled` in
 `infra/pipelines/s3-sqs-lambda/terraform.tfvars`, then review and apply the plan:
 
 ```bash
@@ -128,74 +95,37 @@ terraform -chdir=infra/pipelines/s3-sqs-lambda plan -out=pipeline.tfplan
 terraform -chdir=infra/pipelines/s3-sqs-lambda apply pipeline.tfplan
 ```
 
+If you stop it, the monitor reports its files as missing. That is what it is for.
+
 To watch it load files:
 
 ```bash
-aws logs tail /aws/lambda/hermes-lab-loader \
+aws logs tail /aws/lambda/mock-s3-sqs-lambda-loader \
   --profile YOUR_PROFILE --region us-east-1 --since 10m --follow
-```
-
-### Set up the sample pipeline
-
-The [every-minute example](OBSERVATION_CONFIG.md#every-minute-example) needs a
-real run time. Find the log group name (`producer_log_group`):
-
-```bash
-terraform -chdir=infra/pipelines/s3-sqs-lambda output -json pipeline
-```
-
-Then look up a run:
-
-```bash
-aws logs filter-log-events --log-group-name PRODUCER_LOG_GROUP \
-  --filter-pattern '{ $.event = "invocation_received" }' \
-  --start-time START_TIME_MS --limit 2 --no-paginate \
-  --profile YOUR_PROFILE --region us-east-1
-```
-
-Use its `scheduled_at` as the `anchor`. Keep the seconds. If the time ends in
-`.000Z`, set `timestamp_format: utc_milliseconds`. Update the anchor if you recreate
-the schedule.
-
-To check it, hash the exact time. The first 24 characters should match `run_id`:
-
-```bash
-printf '%s' 'SCHEDULED_AT' | shasum -a 256
 ```
 
 ## If something looks wrong
 
-Start with `sudo labctl status`. It lists any issues. Then look at the logs on the
-runtime host:
-
-```bash
-sudo journalctl -u 'hermes-lab-*' --since '1 hour ago' --no-pager
-```
+Run the status command. It lists any issues. Then look at the messages with
+`make logs` or `make server-logs`.
 
 | Issue | What to do |
 | --- | --- |
-| `collector_source_degraded` | Check your AWS sign-in and that the log group is approved. Right after setup, it may still be catching up. |
-| `log_rules_degraded` | Check the rules and that logs are being collected |
-| `pipeline_health_checks_failed` | Check AWS access to the S3 folder |
-| Name ends in `_stopped` | Run `sudo labctl restart` |
-| `investigations_exhausted` | Hermes used all its tries. Look at the report folder and logs. |
+| `log_not_collected` | `not_found` means the log group doesn't exist. Otherwise, check your AWS sign-in and what it may read. |
+| `log_rules_failed` | Check your `problems`. A pattern may be too slow. |
+| `log_rules_retention_gap` | Some logs were too old to check when the monitor came back. It carries on. |
+| `delivery_checks_failed` | Look at the messages for the reason |
+| `alerts_failed`, `heartbeat_failed` | Check that the AWS sign-in may send them |
+| `low_disk` | Less than 1 GB is free |
+| `monitor_stopped` | Start it again |
 
-To retry one Hermes investigation:
-
-```bash
-cd /srv/hermes-lab/code
-sudo -u ec2-user /usr/bin/python3.14 -m investigator.runtime.investigation_worker \
-  --config /etc/hermes-lab/executor.json --retry-incident INCIDENT_ID
-```
+If `make server` can't connect, check that `ssh_cidr` still matches your IP address.
 
 ## Start fresh
 
-To forget old logs and events and start from now:
+This deletes all saved logs and events on your computer. Your YAML stays.
 
 ```bash
-sudo labctl reset-collector --since now
+make down
+docker volume rm hermes-data-reliability_data
 ```
-
-Use `--since 15m` to include recent logs, up to `24h`. Old data is saved in
-`/srv/hermes-lab/checkpoints/` first. Your YAML, delivery history, and Hermes login
-stay.

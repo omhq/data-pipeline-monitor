@@ -173,7 +173,7 @@ class CredentialProvider:
                         "--role-arn",
                         self.policy.assume_role_arn,
                         "--role-session-name",
-                        "hermes-lab",
+                        "data-pipeline-monitor",
                         "--duration-seconds",
                         "900",
                     ],

@@ -1,32 +1,23 @@
 # Access and safety
 
-Pipeline Monitor only reads from AWS. It can't change your pipelines, and it only
-reads what you approve.
+Data Pipeline Monitor can't change your pipelines, and it only reads what you approve.
+The only things it sends to AWS are its own alerts and a sign that it is running.
 
 ## Approve what it can read
 
-For local use, edit `.local/runtime.yaml`, then run `make configure` and `make up`
-again. For EC2, edit `infra/aws-agent/terraform.tfvars`, review and apply the
-plan, then [deploy](SETUP.md#install-or-update-the-server).
+On your computer, edit `.local/monitor/config/access.yaml`, then run `make restart`.
+For EC2, edit `infra/monitor/terraform.tfvars`, review and apply the plan, then
+[deploy](SETUP.md#install-or-update-the-monitor).
 
-| Local setting | EC2 setting | Allows |
+| `access.yaml` | EC2 setting | Allows |
 | --- | --- | --- |
-| `bucket` | `evidence_bucket_name` | One S3 bucket |
+| `bucket` | `evidence_bucket_name` | One S3 bucket, under `input/`, `output/`, and `runs/` |
 | `log_group` | `evidence_log_group` | The main log group |
 | `collection_log_groups` | same | More log groups |
 | `cloudtrail_resource_names` | same | Change history for these resources |
-| `health_resources` | set for you | S3 folders for delivery checks |
 
-For local delivery checks, name the S3 folder:
-
-```yaml
-health_resources:
-  pipeline_output:
-    adapter: s3_object
-    bucket: YOUR_BUCKET
-    region: us-east-1
-    prefix: output/
-```
+In your YAML, `pipeline_output` means the `output/` folder of that bucket, and
+`pipeline_input` means `input/`.
 
 Your YAML rules can only use what is approved here.
 
@@ -36,12 +27,19 @@ save its contents.
 
 ## Your AWS sign-in
 
-- Locally, it uses the AWS profile you choose, never your default one. For tighter
-  control, set `authentication.assume_role_arn` to a read-only role.
-- On EC2, it uses the server's own read-only role.
+- On your computer, it uses a copy of the AWS profile you choose, never your default
+  one. The copy is in `.local/monitor/`, which only you can open. For tighter control,
+  set `authentication.assume_role_arn` to a read-only role.
+- On EC2, it uses the server's own role. That role can read what you approved, send
+  alerts, and download the monitor's image. Nothing else.
 - If the sign-in expires, reading stops until you renew it.
 
+The container runs without admin rights and can't change its own files.
+
 ## What Hermes can do
+
+These rules are for the optional [Hermes agent](SETUP.md#hermes), which has its own
+settings in `.local/runtime.yaml`.
 
 Hermes never sees your AWS sign-in. It asks a separate program on the host, which
 checks each request, reads the data, and keeps a record.

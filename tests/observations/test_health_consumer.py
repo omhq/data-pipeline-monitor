@@ -73,8 +73,7 @@ class HealthConsumerTests(unittest.TestCase):
         self.addCleanup(self.database.close)
         self.now = int(datetime(2026, 10, 30, 9, 20, tzinfo=UTC).timestamp())
         self.start = (
-            int(datetime(2026, 10, 30, 9, 0, 43, tzinfo=UTC).timestamp())
-            * 1000
+            int(datetime(2026, 10, 30, 9, 0, 0, tzinfo=UTC).timestamp()) * 1000
         )
         with self.database:
             store.register(self.database, self.source, self.start)
@@ -94,7 +93,7 @@ class HealthConsumerTests(unittest.TestCase):
         )
         self.pipeline = self.parsed.pipelines[0]
         self.expectation = self.pipeline.expectations[0]
-        self.occurrence = self.pipeline.occurrence("2026-10-30T09:00:43Z")
+        self.occurrence = self.pipeline.occurrence("2026-10-30T09:00:00Z")
         self.specification = {
             "pipeline_id": self.pipeline.name,
             "expectation_id": self.expectation.name,

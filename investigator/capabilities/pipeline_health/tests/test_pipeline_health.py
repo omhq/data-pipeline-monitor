@@ -371,16 +371,19 @@ class PipelineHealthTests(unittest.TestCase):
     def use_lab(self, milliseconds: bool = False) -> PipelineFixture:
         fixture = PipelineFixture()
         suffix = ".000Z" if milliseconds else "Z"
-        fixture.produce(occurrence="2026-10-30T09:00:43" + suffix)
-        fixture.produce(occurrence="2026-10-30T09:01:43" + suffix)
+        fixture.produce(occurrence="2026-10-30T09:00:00" + suffix)
+        fixture.produce(occurrence="2026-10-30T09:01:00" + suffix)
         definition = copy.deepcopy(self.examples[1])
         definition["pipelines"]["synthetic_loader"]["identity"][
             "timestamp_format"
         ] = "utc_milliseconds" if milliseconds else "utc_seconds"
+        definition["pipelines"]["synthetic_loader"]["schedule"]["anchor"] = (
+            "2026-10-30T09:00:00Z"
+        )
         self.use(parse(definition))
         pipeline = self.checks.pipelines["synthetic_loader"]
         expectation = pipeline.expectations[0]
-        occurrence = pipeline.occurrence("2026-10-30T09:00:43Z")
+        occurrence = pipeline.occurrence("2026-10-30T09:00:00Z")
         self.now = pipeline.deadline(occurrence)
         self.specification = {
             "pipeline_id": pipeline.name,
@@ -482,7 +485,7 @@ class PipelineHealthTests(unittest.TestCase):
         self.use_lab()
 
         for changes in (
-            {"occurrence": "2026-10-30T09:00:00Z"},
+            {"occurrence": "2026-10-30T09:00:30Z"},
             {"expectation_id": "not_configured"},
             {"source_scope": "0" * 64},
         ):
@@ -524,7 +527,7 @@ class PipelineHealthTests(unittest.TestCase):
         self.specification["revision"] = self.checks.pipelines[
             "synthetic_loader"
         ].revision
-        key = "output/2026-10-30T09:00:43Z.json"
+        key = "output/2026-10-30T09:00:00Z.json"
         fixture.objects[key] = {"loaded": True}
         token = self.opened()
         result = self.check(token)

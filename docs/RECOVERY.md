@@ -1,86 +1,56 @@
 # Backup and recovery
 
-Restarting or updating keeps your data. Use this guide to back up, restore, or go
-back to an older Hermes version.
-
-## Save a copy
-
-On the runtime host:
-
-```bash
-sudo labctl checkpoint
-```
-
-This saves your YAML, logs, events, and any Hermes data in
-`/srv/hermes-lab/checkpoints/`. The copy is on the same disk, so move it somewhere
-else to protect against losing the machine. It can contain sign-in details and
-pipeline data, so keep it private.
-
-For local use, run it inside `make shell`. Your data is in Docker volumes.
-`make down` keeps them. Deleting the volumes deletes your data.
+Restarting or updating keeps your data. Your YAML is on your computer. The server only
+holds the last seven days of logs and events.
 
 ## EC2 backups
 
-AWS backs up the server every day at 02:00 UTC and keeps seven days. To make one
-now, run on your local machine:
+AWS backs up the server's disk every day at 02:00 UTC and keeps seven days. You get an
+email if a backup fails. To make one now, run on your computer:
 
 ```bash
-python3.14 -m investigator.runtime.recovery backup --profile YOUR_PROFILE
-python3.14 -m investigator.runtime.recovery list --profile YOUR_PROFILE
+python3.14 -m deploy.recovery backup --profile YOUR_PROFILE
+python3.14 -m deploy.recovery list --profile YOUR_PROFILE
 ```
 
 ## Restore
 
-From a checkpoint, on the runtime host:
+You only need this to get old events back. For a new server without them, just
+[install again](SETUP.md#install-or-update-the-monitor).
 
-```bash
-sudo labctl pause
-sudo labctl restore-files --source /srv/hermes-lab/checkpoints/CHECKPOINT
-sudo labctl start
-sudo labctl status
-```
+1. Create a disk from a backup, and wait until it is ready:
 
-Your current data is saved as a new checkpoint first.
+   ```bash
+   python3.14 -m deploy.recovery restore-volume --profile YOUR_PROFILE \
+     --recovery-point RECOVERY_POINT_ARN
+   python3.14 -m deploy.recovery restore-status --profile YOUR_PROFILE \
+     --job-id RESTORE_JOB_ID
+   ```
 
-From an EC2 backup, first create a disk on your local machine:
+2. Attach the disk to the server in the EC2 console.
 
-```bash
-python3.14 -m investigator.runtime.recovery restore-volume --profile YOUR_PROFILE \
-  --recovery-point RECOVERY_POINT_ARN
-python3.14 -m investigator.runtime.recovery restore-status --profile YOUR_PROFILE \
-  --job-id RESTORE_JOB_ID
-```
+3. Connect with `make server-ssh`. Mount the disk at `/mnt/recovered`, then swap the
+   data:
 
-Attach the disk to the server and mount it at `/mnt/recovered`. Then use the same
-steps with `--source /mnt/recovered/srv/hermes-lab`.
+   ```bash
+   docker stop data-pipeline-monitor
+   volumes=/var/lib/docker/volumes/data-pipeline-monitor
+   sudo mv $volumes/_data $volumes/before-restore
+   sudo cp -a /mnt/recovered$volumes/_data $volumes/_data
+   docker start data-pipeline-monitor
+   ```
 
-Hermes may ask you to log in again. Restoring an old backup can also resend some
-report emails.
+You may get an old alert again.
 
 ## When the data format changes
 
-This project is young, and new versions may not read old data. If an update says
-the format is not supported:
-
-1. Run `sudo labctl checkpoint`, then `sudo labctl pause`.
-2. Move the affected database out of its folder.
-3. Update your YAML to the [current format](OBSERVATION_CONFIG.md) and install again.
-
-| Data | Location |
-| --- | --- |
-| Logs, events, and checks | `/var/lib/hermes-lab-observations/` |
-| Hermes findings and emails | `/srv/hermes-lab/findings/` |
-| Hermes login and chats | `/srv/hermes-lab/hermes/` |
-
-Removing the Hermes findings also resets its investigation limits.
-
-## Change the Hermes version
-
-On the runtime host, use an official image you have reviewed:
+This project is young, and new versions may not read old data. If the monitor says a
+format is not supported, [start fresh](OPERATIONS.md#start-fresh). On the server,
+connect with `make server-ssh` and run:
 
 ```bash
-sudo labctl upgrade --image nousresearch/hermes-agent@sha256:REVIEWED_DIGEST
+docker rm -f data-pipeline-monitor
+docker volume rm data-pipeline-monitor
 ```
 
-If it doesn't start, the old version comes back automatically. To go back
-yourself, run `sudo labctl rollback`.
+Then install again.

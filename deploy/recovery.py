@@ -3,15 +3,17 @@ import json
 import subprocess
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any, Protocol
 
 from observations.console import write_json
 
-if TYPE_CHECKING:
-    from investigator.runtime.iam_policy_checks import AwsRequest
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+class AwsRequest(Protocol):
+    def __call__(
+        self, service: str, action: str, *flags: str
+    ) -> dict[str, Any]: ...
 
 
 def aws(
@@ -61,7 +63,7 @@ def restore_volume(
         volume_prefix
     ):
         raise SystemExit(
-            "Recovery point is not an EBS backup in this lab's vault/account"
+            "Recovery point is not an EBS backup in this vault/account"
         )
 
     metadata = request(
@@ -185,7 +187,7 @@ def main() -> None:
     config = json.loads(
         subprocess.check_output(
             ["terraform", "output", "-json", "operations"],
-            cwd=PROJECT_ROOT / "infra/aws-agent",
+            cwd=PROJECT_ROOT / "infra/monitor",
         )
     )
 

@@ -20,9 +20,9 @@ variable "expected_account_id" {
 }
 
 variable "project_name" {
-  description = "Prefix for lab resources."
+  description = "Prefix for this pipeline's AWS resources."
   type        = string
-  default     = "hermes-lab"
+  default     = "mock-s3-sqs-lambda"
 
   validation {
     condition     = can(regex("^[a-z][a-z0-9-]{2,39}$", var.project_name))

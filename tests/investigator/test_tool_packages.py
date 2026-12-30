@@ -13,7 +13,7 @@ import botocore.session
 import yaml
 from botocore.validate import validate_parameters
 
-from investigator.runtime import chat_worker, deploy
+from investigator.runtime import chat_worker
 from investigator.runtime.findings import Finding
 from investigator.tools import (
     aws_cloudtrail,
@@ -308,37 +308,6 @@ sys.stdout.write(json.dumps(names))
                 chat_worker.launch("a" * 32, 30)
 
         self.assertNotIn("sensitive", str(raised.exception))
-        run.assert_not_called()
-
-    def test_deployment_rejects_a_stale_host_selection_before_upload(
-        self,
-    ) -> None:
-        output = {
-            "ssh_destination": b"ec2-user@host",
-            "operations": b"{}",
-            "investigator": json.dumps(
-                {
-                    **CONFIG,
-                    "hermes_enabled": True,
-                    "tool_packages": [],
-                    "health_resources": {},
-                }
-            ).encode(),
-        }
-
-        def terraform(name: str, raw: bool = False) -> bytes:
-            return output[name]
-
-        with (
-            patch("sys.argv", ["deploy", "--ssh-key", "key"]),
-            patch.object(deploy, "terraform_output", side_effect=terraform),
-            patch.object(deploy.subprocess, "run") as run,
-        ):
-            with self.assertRaisesRegex(
-                ValueError, "approved tool configuration"
-            ):
-                deploy.main()
-
         run.assert_not_called()
 
 

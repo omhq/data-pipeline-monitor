@@ -113,7 +113,7 @@ resource "aws_iam_role_policy" "scheduler" {
 
 resource "aws_scheduler_schedule" "producer" {
   name                = "${var.project_name}-producer"
-  schedule_expression = "rate(1 minute)"
+  schedule_expression = "cron(* * * * ? *)" # Every minute, on the minute.
   state               = var.pipeline_schedule_enabled ? "ENABLED" : "DISABLED"
   flexible_time_window { mode = "OFF" }
   target {
