@@ -166,6 +166,27 @@ with (
             site_packages=True,
         )
 
+    def test_tracking_engine_runs_without_collection_or_providers(
+        self,
+    ) -> None:
+        self.run_copy(
+            ("engine", "observations"),
+            """
+import importlib
+import pkgutil
+import sys
+import engine
+
+for module in pkgutil.walk_packages(engine.__path__, "engine."):
+    importlib.import_module(module.name)
+assert all(
+    name.split(".")[0]
+    in sys.stdlib_module_names | {"engine", "observations", "__main__"}
+    for name in sys.modules
+)
+""",
+        )
+
     def test_model_selection_imports_without_host_implementations(
         self,
     ) -> None:

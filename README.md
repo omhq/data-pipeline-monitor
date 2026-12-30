@@ -58,6 +58,8 @@ Next, [tell it what healthy looks like](docs/OBSERVATION_CONFIG.md).
 - [Configuration](docs/OBSERVATION_CONFIG.md): write your YAML
 - [Daily use](docs/OPERATIONS.md): start, stop, read events, fix common problems
 - [How it works](docs/ARCHITECTURE.md): the main parts and limits
+- [Tracking engine](docs/ENGINE.md): follow things through a pipeline (new, not
+  connected yet)
 - [Access and safety](docs/ACCESS.md): what it can read on AWS
 - [Backup and recovery](docs/RECOVERY.md): save, restore, and upgrade
 - [Testing Hermes](docs/EVALUATION.md): try it on known failures

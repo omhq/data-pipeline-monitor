@@ -18,6 +18,7 @@ pythonPlatform = "Linux"
 include = [
     "aws_access",
     "collector",
+    "engine",
     "observations",
     "incidents",
     "monitor",

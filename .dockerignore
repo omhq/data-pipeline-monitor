@@ -8,6 +8,8 @@
 !aws_access/**
 !observations/
 !observations/**
+!engine/
+!engine/**
 !incidents/
 !incidents/**
 !monitor/
