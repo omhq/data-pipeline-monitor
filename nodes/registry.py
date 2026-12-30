@@ -7,12 +7,15 @@ from .base import Node
 from .code import PythonCode
 from .connections import Aws, Code, Connection, Connections
 from .databases import Snowflake, Sqlite
+from .files import S3Files
 from .logs import CloudWatchLogs
+from .schedule import Schedule
 from .sql import Sql
 
 # Adding a kind of node or connection takes one class and one line here.
 NODES: dict[str, type[Node]] = {
-    item.name: item for item in (CloudWatchLogs, Sql, PythonCode)
+    item.name: item
+    for item in (CloudWatchLogs, S3Files, Schedule, Sql, PythonCode)
 }
 CONNECTIONS: dict[str, type[Connection]] = {
     item.kind: item for item in (Aws, Snowflake, Sqlite, Code)
@@ -33,9 +36,15 @@ def create_nodes(
                 )
 
             node = NODES[value["node"]]
-            nodes[identifier] = node.create(
-                value,
-                connections.get(value.get("connection"), node.connection_type),
-            )
+            connection = None
+
+            if node.connection_type is not None:
+                connection = connections.get(
+                    value.get("connection"), node.connection_type
+                )
+            elif "connection" in value:
+                raise InvalidConfiguration(f"{node.name} needs no connection")
+
+            nodes[identifier] = node.create(value, connection)
 
     return nodes

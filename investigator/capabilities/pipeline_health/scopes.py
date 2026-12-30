@@ -1,6 +1,6 @@
 from typing import Any
 
-from monitor.pipeline_health.evidence import Target
+from legacy_monitor.pipeline_health.evidence import Target
 from tool_boundary.models import ResourceContext
 
 

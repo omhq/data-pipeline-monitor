@@ -55,7 +55,9 @@ def duration(value: object, minimum: int, maximum: int) -> int:
     if type(value) is not str or not re.fullmatch(
         r"(0|[1-9][0-9]{0,5})[smh]", value
     ):
-        raise InvalidConfiguration("Use integer s, m, or h durations")
+        raise InvalidConfiguration(
+            "Use a whole number with s, m, or h, such as 5m"
+        )
 
     seconds = int(value[:-1]) * {"s": 1, "m": 60, "h": 3600}[value[-1]]
 

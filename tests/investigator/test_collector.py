@@ -13,9 +13,9 @@ from investigator.runtime.evidence import SessionEvidenceVerifier
 from investigator.runtime.findings import FindingParser
 from investigator.runtime.reports import export
 from investigator.runtime.sessions import SessionUnavailable
-from monitor.log_rules.definition import flatten
-from monitor.log_rules.detection import detect
-from monitor.pool import MonitorEvent
+from legacy_monitor.log_rules.definition import flatten
+from legacy_monitor.log_rules.detection import detect
+from legacy_monitor.pool import MonitorEvent
 from observations.configuration import fingerprint
 
 from .fixtures import EvidenceFixture

@@ -16,8 +16,5 @@ evidence_bucket_name  = "your-existing-evidence-bucket"
 evidence_log_group    = "/your/existing/log-group"
 collection_log_groups = [] # More log groups, if you need them.
 
-# Follow changes to these exact AWS resources. Usually empty.
-cloudtrail_resource_names = []
-
 # Where to send alerts. Confirm the email AWS sends you.
 # alert_email = "alerts@example.com"

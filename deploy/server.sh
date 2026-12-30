@@ -3,7 +3,6 @@ set -euo pipefail
 
 name=data-pipeline-monitor
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-config="$root/.local/monitor/config"
 action=${1:-}
 shift || true
 
@@ -46,8 +45,6 @@ server() {
 }
 
 deploy() {
-    [[ -f "$config/pipelines.yaml" ]] || fail 'Create .local/monitor/config/pipelines.yaml first.'
-
     local repository image staged
     repository=$(output -raw repository_url)
     image="$repository:$(date -u +%Y%m%d-%H%M%S)"
@@ -56,15 +53,13 @@ deploy() {
     trap "rm -rf -- '$staged'" EXIT
 
     # The server gets its own access file. Your local AWS sign-in stays here.
-    cp "$config/pipelines.yaml" "$staged/pipelines.yaml"
     output -json access > "$staged/access.yaml"
     chmod 755 "$staged"
     chmod 644 "$staged"/*
 
-    # Check with a build for this computer. Emulating the server's processor
-    # breaks the memory limit on log patterns.
+    # Check with a build for this computer, before anything is sent.
     docker build --target monitor --tag "$name" "$root"
-    docker run --rm --network none --volume "$staged:/config:ro" "$name" check
+    docker run --rm --network none --volume "$staged:/config:ro" "$name" access
     docker build --platform linux/amd64 --provenance=false --target monitor \
         --tag "$image" "$root"
 
@@ -76,7 +71,7 @@ deploy() {
     server cloud-init status --wait > /dev/null ||
         fail 'The server did not finish setting up. Try make server-ssh.'
 
-    tar --no-xattrs -C "$staged" -czf - access.yaml pipelines.yaml |
+    tar --no-xattrs -C "$staged" -czf - access.yaml |
         server "rm -rf /srv/$name/next && mkdir -p /srv/$name/next && tar --no-same-owner -xzf - -C /srv/$name/next"
     server bash -s -- "$image" "$region" < "$root/deploy/activate.sh"
 }
@@ -85,7 +80,7 @@ mkdir -p "$root/.local"
 
 case "$action" in
     deploy) deploy ;;
-    monitor) server docker exec "$name" /opt/monitor/bin/python -m monitor "$(printf '%q ' "$@")" ;;
+    monitor) server docker exec --interactive "$name" /opt/monitor/bin/python -m monitor "$(printf '%q ' "$@")" ;;
     logs) server docker logs --tail 200 --follow "$name" ;;
     stop) server docker stop "$name" ;;
     start) server docker start "$name" ;;

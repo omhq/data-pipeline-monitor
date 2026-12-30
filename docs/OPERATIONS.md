@@ -11,7 +11,7 @@ Run these from the project folder on your computer.
 | See its messages | `make logs` | `make server-logs` |
 | Stop | `make down` | `make server-stop` |
 | Start | `make up` | `make server-start` |
-| Use a changed YAML | `make restart` | `make deploy` |
+| Use a changed `access.yaml` | `make restart` | `make deploy` |
 
 `make up`, `make deploy`, and `make server` need your AWS profile. The server ones also
 need your key. To avoid typing them each time, set them once in your terminal:
@@ -26,10 +26,12 @@ Stopping the monitor does not stop your pipelines or your AWS costs.
 
 ```bash
 make events ARGS="--level bad"
-make events ARGS="--subject daily_orders --details"
+make events ARGS="--current --level bad"
+make events ARGS="--thing incoming/orders-123.json"
 ```
 
-Add `--limit 50` to see more. On the server, use
+`--current` leaves out what was fixed since. `--thing` shows everything about one file,
+order, or other thing. Add `--limit 50` to see more. On the server, use
 `make server ARGS="events --level bad"`.
 
 ## Alerts
@@ -38,28 +40,53 @@ On EC2, set `alert_email` in `infra/monitor/terraform.tfvars`, apply the plan, a
 confirm the email from AWS. You get an email when:
 
 - a pipeline has a bad event, or recovers from one. The first comes right away. After
-  that you get at most one an hour, with everything new in it. Repeats share one line,
-  and anything that recovered is marked FIXED.
+  that you get at most one an hour, with everything new in it. Equal problems are
+  grouped, and anything that recovered is marked FIXED.
 - the monitor stops, or can't do its job.
 - the server is down, or a backup fails.
 
-Warnings are saved as events but not emailed. Stopping the monitor yourself also sends
-an email.
+Warnings are saved as events but not emailed. A new definition starts by reading the last
+hour, or its `lookback`, so its first email can be about that time. Stopping the monitor
+yourself also sends an email.
 
-To get pipeline alerts from your own computer too, set `alert_topic_arn` in
-`access.yaml`.
+To get pipeline alerts from your own computer too, add `alerts` to `access.yaml`, as in
+`access.example.yaml`.
 
 ## Change what is monitored
 
-Edit `.local/monitor/config/pipelines.yaml`, then run `make restart`, or `make deploy`
-for the server. Your file is checked first. If there is a mistake, the monitor keeps
-running with the old one.
+Each [definition](ENGINE.md) has a name, a draft, and numbered versions. The monitor only
+follows the live version. You can have several definitions, and they never affect each
+other.
 
-To test your `problems` on some log text:
+1. Save your YAML as a draft. It tells you about mistakes:
+
+   ```bash
+   make draft NAME=orders FILE=orders.yaml
+   ```
+
+2. See what it would have said about the last hours. Nothing is saved or sent:
+
+   ```bash
+   make try NAME=orders ARGS="--last 6h"
+   ```
+
+   If `complete` is `false`, it ran out of time. Try fewer hours.
+
+3. Make it live. The monitor notices within a minute:
+
+   ```bash
+   make publish NAME=orders
+   ```
+
+To go back, use `make publish NAME=orders ARGS="--version 1"`. To stop, use
+`make stop NAME=orders`. `make definitions` lists everything.
+
+On the server, use the same commands:
 
 ```bash
-docker compose run --rm -v "$PWD/example-log.txt:/log.txt:ro" monitor \
-  try-rule --log loader_logs --text /log.txt
+make server ARGS="draft orders" < orders.yaml
+make server ARGS="try orders --last 6h"
+make server ARGS="publish orders"
 ```
 
 ## Renew your AWS sign-in
@@ -96,7 +123,8 @@ terraform -chdir=infra/pipelines/s3-sqs-lambda plan -out=pipeline.tfplan
 terraform -chdir=infra/pipelines/s3-sqs-lambda apply pipeline.tfplan
 ```
 
-If you stop it, the monitor reports its files as missing. That is what it is for.
+If you stop it, the monitor reports its files as missing. That is what it is for. To stop
+that too, run `make stop NAME=mock_orders`.
 
 ### What the mock pipeline does
 
@@ -108,11 +136,11 @@ load. Each file is checked about five minutes after it is due.
 | 0, 2, 5 | A normal file | good |
 | 1 | Too few rows | bad |
 | 3 | More rows than usual | warning |
-| 4 | The loader fails, so nothing arrives | bad, a few times as it retries |
+| 4 | The loader fails, so nothing arrives | bad |
 | 6 | The file arrives 7 minutes late | bad, then good |
 | 7 | A field is missing in some rows | bad |
 | 8 | A negative amount, which the loader logs | warning |
-| 9 | Wrong values, fixed 8 minutes later | bad, then good within 15 minutes |
+| 9 | Wrong values, fixed 8 minutes later | bad, then good |
 
 Once an hour, at minute 55, the file is archived so it can't be opened. That gives a
 warning.
@@ -135,19 +163,22 @@ Run the status command. It lists any issues. Then look at the messages with
 
 | Issue | What to do |
 | --- | --- |
-| `log_not_collected` | `not_found` means the log group doesn't exist. Otherwise, check your AWS sign-in and what it may read. |
-| `log_rules_failed` | Check your `problems`. A pattern may be too slow. |
-| `log_rules_retention_gap` | Some logs were too old to check when the monitor came back. It carries on. |
-| `delivery_checks_failed` | Look at the messages for the reason |
+| `source_unreadable` | The reason is shown. `not_found` means it doesn't exist. Otherwise, check the sign-in and what it may read. Nothing is called missing until it works again. |
+| `definition_refused` | `access.yaml` no longer allows what a definition uses. The messages say what. |
+| `checks_of_NAME_failed` | Look at the messages for the reason |
 | `alerts_failed`, `heartbeat_failed` | Check that the AWS sign-in may send them |
 | `low_disk` | Less than 1 GB is free |
 | `monitor_stopped` | Start it again |
+
+`status` also shows how far each source was read. `records_without_id` means that your YAML
+looks for an ID that those records don't have.
 
 If `make server` can't connect, check that `ssh_cidr` still matches your IP address.
 
 ## Start fresh
 
-This deletes all saved logs and events on your computer. Your YAML stays.
+This deletes all events and saved definitions on your computer. Keep your own copy of
+the YAML files.
 
 ```bash
 make down

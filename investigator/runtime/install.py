@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from incidents.database import UnsupportedLedger, validate_schema
-from monitor.state import DIRECTORY
+from legacy_monitor.state import DIRECTORY
 from observations.console import configure_logging
 from observations.files import install_bytes
 from tool_boundary.catalog import ToolPackages
@@ -357,7 +357,7 @@ def prepare_collector() -> None:
     run(
         str(environment / "bin/python"),
         "-m",
-        "monitor.configure",
+        "legacy_monitor.configure",
         "--approved",
         str(ROOT / "investigator.json"),
         "--root",

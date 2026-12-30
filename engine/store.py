@@ -7,7 +7,7 @@ from pathlib import Path as FilePath
 from typing import Any
 
 from .graph import BY_ID, Hop, LinkEnd
-from .records import Finding
+from .records import LEVELS, Finding, Level
 
 SCHEMA_VERSION = 1
 SCHEMA = """
@@ -96,8 +96,14 @@ class Happening:
 class Store:
     """Everything the engine remembers. The only part that knows SQL."""
 
-    def __init__(self, path: FilePath | str) -> None:
-        self.database = sqlite3.connect(path, timeout=5)
+    def __init__(
+        self, path: FilePath | str, *, readonly: bool = False
+    ) -> None:
+        if readonly:
+            place = f"{FilePath(path).resolve().as_uri()}?mode=ro"
+            self.database = sqlite3.connect(place, timeout=5, uri=True)
+        else:
+            self.database = sqlite3.connect(path, timeout=5)
 
         try:
             version = self.database.execute("PRAGMA user_version").fetchone()[
@@ -106,6 +112,8 @@ class Store:
 
             if version not in (0, SCHEMA_VERSION):
                 raise StoreError("unsupported_engine_database")
+            if readonly:
+                return
 
             self.database.executescript(
                 f"BEGIN IMMEDIATE;{SCHEMA}"
@@ -380,6 +388,83 @@ class Store:
                 (after, limit),
             )
         ]
+
+    def recent(
+        self,
+        limit: int,
+        levels: Iterable[Level] = LEVELS,
+        pipeline: str | None = None,
+        thing: str | None = None,
+        *,
+        standing: bool = False,
+    ) -> list[Finding]:
+        """Return the newest conclusions, newest first.
+
+        A thing is found by its ID or its label. ``standing`` leaves out
+        what has been replaced since. A problem that was fixed is replaced by
+        its recovery.
+        """
+        wanted = sorted(levels)
+        marks = ", ".join("?" for _ in wanted)
+        newest = (
+            """
+            AND current = 1 AND NOT EXISTS (
+                SELECT 1 FROM findings AS later
+                WHERE later.pipeline = findings.pipeline
+                    AND later.rule = findings.rule
+                    AND later.thing = findings.thing AND later.current = 1
+                    AND (later.at_ms, later.sequence)
+                        > (findings.at_ms, findings.sequence)
+            )
+            """
+            if standing
+            else ""
+        )
+        return [
+            Finding(**json.loads(finding))
+            for (finding,) in self.database.execute(
+                f"""
+                SELECT finding FROM findings
+                WHERE json_extract(finding, '$.level') IN ({marks})
+                    AND (? IS NULL OR pipeline = ?)
+                    AND (
+                        ? IS NULL OR thing = ?
+                        OR json_extract(finding, '$.label') = ?
+                    )
+                    {newest}
+                ORDER BY at_ms DESC, sequence DESC LIMIT ?
+                """,
+                (*wanted, pipeline, pipeline, thing, thing, thing, limit),
+            )
+        ]
+
+    def level_counts(self, since_ms: int) -> dict[Level, int]:
+        found = dict(
+            self.database.execute(
+                """
+                SELECT json_extract(finding, '$.level'), COUNT(*)
+                FROM findings WHERE at_ms >= ? GROUP BY 1
+                """,
+                (since_ms,),
+            ).fetchall()
+        )
+        return {level: found.get(level, 0) for level in LEVELS}
+
+    def was_bad(self, finding: Finding, before: int) -> bool:
+        """Say if this thing broke this rule before that finding."""
+        return bool(
+            self.database.execute(
+                """
+                SELECT EXISTS(
+                    SELECT 1 FROM findings
+                    WHERE pipeline = ? AND rule = ? AND thing = ?
+                        AND sequence < ?
+                        AND json_extract(finding, '$.level') = 'bad'
+                )
+                """,
+                (finding.pipeline, finding.rule, finding.thing, before),
+            ).fetchone()[0]
+        )
 
     # Forgetting
 

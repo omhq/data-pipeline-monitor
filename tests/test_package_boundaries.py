@@ -117,22 +117,24 @@ reader.read.assert_called_once()
 
     def test_monitoring_engine_emits_events_without_agent_code(self) -> None:
         self.run_copy(
-            ("collector", "observations", "aws_access", "monitor"),
+            ("collector", "observations", "aws_access", "legacy_monitor"),
             """
 import importlib
 import json
 import pkgutil
 from contextlib import closing
 from pathlib import Path
-import monitor
-from monitor import pool
-from monitor.configure import TEMPLATES, configure
-from monitor.log_rules.consumer import consume
+import legacy_monitor
+from legacy_monitor import pool
+from legacy_monitor.configure import TEMPLATES, configure
+from legacy_monitor.log_rules.consumer import consume
 from observations import store
 from observations.models import Event
 from collector.definition import feeds
 
-for module in pkgutil.walk_packages(monitor.__path__, "monitor."):
+for module in pkgutil.walk_packages(
+    legacy_monitor.__path__, "legacy_monitor."
+):
     importlib.import_module(module.name)
 
 approved = {
@@ -187,6 +189,58 @@ assert all(
 """,
         )
 
+    def test_monitor_runs_without_agent_code_or_older_checks(self) -> None:
+        self.run_copy(
+            (
+                "collector",
+                "observations",
+                "aws_access",
+                "engine",
+                "nodes",
+                "monitor",
+            ),
+            """
+import importlib
+import pkgutil
+from contextlib import closing
+from pathlib import Path
+import monitor
+from monitor.access import Access
+from monitor.definitions import Definitions
+from monitor.events import read_events
+from monitor.service import Service
+from nodes.connections import Connections
+from nodes.workbench import Workbench
+
+for module in pkgutil.walk_packages(monitor.__path__, "monitor."):
+    if module.name != "monitor.__main__":
+        importlib.import_module(module.name)
+
+connections = Connections({})
+yaml = '''
+version: 1
+sources:
+  timetable: {node: schedule, repeat: 1m}
+pipelines:
+  jobs:
+    things: {job: {}}
+    events: {due: {source: timetable, thing: {job: name}}}
+    rules: {never_due: {never: due}}
+'''
+data = Path(".")
+with (
+    closing(Definitions(data, Workbench(connections))) as definitions,
+    closing(Service(Access(connections), definitions, data)) as service,
+):
+    assert definitions.save_draft("jobs", yaml)["valid"]
+    definitions.publish("jobs")
+    assert service.cycle() == []
+    found = read_events(data, limit=100)
+    assert len(found) > 50 and found[0]["level"] == "bad", found
+""",
+            site_packages=True,
+        )
+
     def test_model_selection_imports_without_host_implementations(
         self,
     ) -> None:
@@ -226,7 +280,7 @@ assert not any(name.startswith(host_modules) for name in sys.modules)
                 "tool_boundary",
                 "observations",
                 "aws_access",
-                "monitor",
+                "legacy_monitor",
                 "investigator/capabilities",
             ),
             "import investigator.capabilities.pipeline_health.server",
@@ -236,15 +290,16 @@ assert not any(name.startswith(host_modules) for name in sys.modules)
         self,
     ) -> None:
         self.run_copy(
-            ("observations", "monitor", "investigator"),
+            ("observations", "legacy_monitor", "investigator"),
             """
 import sys
-from monitor.configurations import YAML_FILENAME
+from legacy_monitor.configurations import YAML_FILENAME
 from investigator.runtime import monitor_state
 
 assert monitor_state.YAML_FILENAME is YAML_FILENAME
 assert not any(name.startswith((
-    "yaml", "collector", "monitor.pipeline_health", "monitor.log_rules"
+    "yaml", "collector", "legacy_monitor.pipeline_health",
+    "legacy_monitor.log_rules"
 )) for name in sys.modules)
 """,
         )

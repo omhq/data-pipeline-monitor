@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from incidents.publication import publish
-from monitor import pool
+from legacy_monitor import pool
 
 INITIAL_LOOKBACK_SECONDS = 86400
 BATCH_EVENTS = 200

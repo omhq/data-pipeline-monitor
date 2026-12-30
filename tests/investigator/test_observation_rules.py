@@ -3,14 +3,15 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from monitor.definition import compile_definition
-from monitor.log_rules.definition import flatten, validate
-from monitor.log_rules.matching import Matcher, MatchError
+from legacy_monitor.definition import compile_definition
+from legacy_monitor.log_rules.definition import flatten, validate
+from legacy_monitor.log_rules.matching import Matcher, MatchError
 from observations.configuration import InvalidConfiguration
 from observations.yaml import load_yaml
 
 TEMPLATE = (
-    Path(__file__).resolve().parents[2] / "monitor/templates/pipelines.yaml"
+    Path(__file__).resolve().parents[2]
+    / "legacy_monitor/templates/pipelines.yaml"
 )
 
 

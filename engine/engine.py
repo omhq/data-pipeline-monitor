@@ -505,16 +505,18 @@ class Engine:
 
     # Housekeeping
 
-    def forget(self, keep_ms: int) -> None:
-        """Drop things older than this, measured by the slowest source."""
-        longest = max(
+    @property
+    def longest_wait_ms(self) -> int:
+        return max(
             rule.within_ms
             for pipeline in self.definition.pipelines.values()
             for rules in pipeline.rules.values()
             for rule in rules.variants
         )
 
-        if keep_ms <= longest:
+    def forget(self, keep_ms: int) -> None:
+        """Drop things older than this, measured by the slowest source."""
+        if keep_ms <= self.longest_wait_ms:
             raise ValueError("Keep things for longer than the longest within")
 
         with self.store.transaction():

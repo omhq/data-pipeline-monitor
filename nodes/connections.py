@@ -1,3 +1,4 @@
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Iterator, Mapping
 from pathlib import Path
@@ -26,6 +27,19 @@ from .settings import (
 )
 
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
+FROM_A_FILE = re.compile(r"(^|=)fileb?://")
+
+
+def folders(value: object) -> tuple[str, ...]:
+    listed = texts(value)
+
+    # Without the last slash, my-bucket/out would allow my-bucket/outbox.
+    if not all(
+        item.endswith("/") and not item.startswith("/") for item in listed
+    ):
+        raise InvalidConfiguration("Write a folder as my-bucket/output/")
+
+    return listed
 
 
 class Connection(ABC):
@@ -61,6 +75,13 @@ class Aws(Connection):
         Setting(
             "log_groups", "Log groups that may be read.", texts, ["/app"], ()
         ),
+        Setting(
+            "folders",
+            "S3 folders that may be read, starting with the bucket.",
+            folders,
+            ["my-bucket/output/"],
+            (),
+        ),
     )
 
     def __init__(self, settings: Mapping[str, Any]) -> None:
@@ -76,7 +97,10 @@ class Aws(Connection):
         self.client = AwsClient(AwsIdentity.load(dict(settings)), run_large)
 
     def allows(self) -> dict[str, Any]:
-        return {"log_groups": list(self.setting["log_groups"])}
+        return {
+            "log_groups": list(self.setting["log_groups"]),
+            "folders": list(self.setting["folders"]),
+        }
 
     def call(
         self,
@@ -85,6 +109,10 @@ class Aws(Connection):
         arguments: list[str],
         deadline: Deadline,
     ) -> dict[str, Any]:
+        # The AWS CLI would replace such a value with a file of our own.
+        if any(FROM_A_FILE.search(item) for item in arguments):
+            raise NodeError("unsupported_name", "A name can't be a file://")
+
         try:
             return self.client.call(service, operation, arguments, deadline)
         except CollectionError as error:

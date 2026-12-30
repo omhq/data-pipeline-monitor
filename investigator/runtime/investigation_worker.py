@@ -19,7 +19,7 @@ from incidents.queue import (
 from incidents.records import matches_for
 from investigator import intake
 from investigator.runtime.reports import export
-from monitor import pool, state
+from legacy_monitor import pool, state
 from observations.console import configure_logging
 
 from .investigation import investigate

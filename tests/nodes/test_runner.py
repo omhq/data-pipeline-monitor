@@ -161,7 +161,13 @@ class WorkbenchTests(unittest.TestCase):
         described = self.bench.describe()
         self.assertEqual(
             described["connections"],
-            {"logs": {"kind": "aws", "log_groups": ["/app"]}},
+            {
+                "logs": {
+                    "kind": "aws",
+                    "log_groups": ["/app"],
+                    "folders": [],
+                }
+            },
         )
         kinds = {item["node"]: item for item in described["nodes"]}
         self.assertEqual(kinds["sql"]["connection"], ["snowflake", "sqlite"])
@@ -173,7 +179,7 @@ class WorkbenchTests(unittest.TestCase):
         for changes, message in (
             ({"node": "kafka"}, "sources.app: node is one of"),
             ({"connection": "prod"}, "Available: logs"),
-            ({"every": "soon"}, "sources.app: every: Use integer"),
+            ({"every": "soon"}, "sources.app: every: Use a whole number"),
             ({"colour": 1}, "Unknown settings: colour"),
         ):
             with self.subTest(changes=changes):

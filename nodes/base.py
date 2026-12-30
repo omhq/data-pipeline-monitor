@@ -36,7 +36,8 @@ class Node(ABC):
 
     name: ClassVar[str]
     purpose: ClassVar[str]
-    connection_type: ClassVar[type[Connection]]
+    # None for a node that needs no access to anything.
+    connection_type: ClassVar[type[Connection] | None]
     settings: ClassVar[tuple[Setting, ...]] = ()
 
     # How often to look, and how late a record can still appear.
@@ -44,7 +45,7 @@ class Node(ABC):
     delay: ClassVar[str] = "1m"
 
     def __init__(
-        self, settings: Mapping[str, Any], connection: Connection
+        self, settings: Mapping[str, Any], connection: Connection | None
     ) -> None:
         self.setting = settings
         self.connection = connection
@@ -96,7 +97,9 @@ class Node(ABC):
         return (*cls.settings, *cls.shared_settings())
 
     @classmethod
-    def create(cls, value: Mapping[str, Any], connection: Connection) -> Node:
+    def create(
+        cls, value: Mapping[str, Any], connection: Connection | None
+    ) -> Node:
         """Build a node from a source in a definition."""
         own = {
             key: item
@@ -110,7 +113,9 @@ class Node(ABC):
         return {
             "node": cls.name,
             "purpose": cls.purpose,
-            "connection": cls.connection_type.kind,
+            "connection": (
+                cls.connection_type.kind if cls.connection_type else None
+            ),
             "settings": [item.describe() for item in cls.all_settings()],
         }
 

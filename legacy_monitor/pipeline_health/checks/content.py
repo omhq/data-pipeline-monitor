@@ -1,6 +1,7 @@
-from ..content.files import MAX_BYTES
-from ..content.inspection import Finding, inspect
-from ..content.rules import ContentRules
+from observations.content.files import MAX_BYTES
+from observations.content.inspection import Finding, inspect
+from observations.content.rules import ContentRules
+
 from ..evidence import (
     EvidenceReader,
     EvidenceUnavailable,

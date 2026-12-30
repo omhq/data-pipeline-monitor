@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from monitor import state
+from legacy_monitor import state
 from observations.console import configure_logging
 
 from .services import MONITOR_TIMERS, hermes_enabled

@@ -10,13 +10,16 @@ from unittest.mock import Mock, patch
 
 from collector.execution import CollectionError, Deadline
 from evals.pipeline_fixtures import PipelineFixture
-from monitor import pool
-from monitor.pipeline_health import cli
-from monitor.pipeline_health.definition import parse
-from monitor.pipeline_health.evaluator import DeliveryChecks, first_watched
-from monitor.pipeline_health.evidence import EvidenceUnavailable
-from monitor.pipeline_health.history import History
-from monitor.pipeline_health.reader import HostReader
+from legacy_monitor import pool
+from legacy_monitor.pipeline_health import cli
+from legacy_monitor.pipeline_health.definition import parse
+from legacy_monitor.pipeline_health.evaluator import (
+    DeliveryChecks,
+    first_watched,
+)
+from legacy_monitor.pipeline_health.evidence import EvidenceUnavailable
+from legacy_monitor.pipeline_health.history import History
+from legacy_monitor.pipeline_health.reader import HostReader
 from observations.configuration import InvalidConfiguration
 
 from .support import CONFIG, FakeReader, documented_definitions, listing

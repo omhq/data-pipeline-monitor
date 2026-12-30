@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
-from monitor.investigation import validate_investigation
+from legacy_monitor.investigation import validate_investigation
 from observations.configuration import (
     InvalidConfiguration,
     duration,
@@ -13,11 +13,11 @@ from observations.configuration import (
     name,
     within,
 )
+from observations.content import rules as content_rules
 from observations.subscriptions import Consumer, manifest
 
 from . import identity, schedules
 from .adapters import ADAPTERS
-from .content import rules as content_rules
 from .evidence import Target
 
 VERSION = 5

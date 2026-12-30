@@ -9,8 +9,8 @@ from .reader import SessionReader
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from monitor.pipeline_health.evaluator import DeliveryChecks
-    from monitor.pipeline_health.history import History
+    from legacy_monitor.pipeline_health.evaluator import DeliveryChecks
+    from legacy_monitor.pipeline_health.history import History
     from tool_boundary.contracts import ReadBackend
     from tool_boundary.executor import Session
     from tool_boundary.models import ApprovedAction

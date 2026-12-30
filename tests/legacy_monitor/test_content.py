@@ -6,10 +6,10 @@ from typing import Any, cast
 
 import yaml
 
-from monitor.pipeline_health.content.files import MAX_BYTES
-from monitor.pipeline_health.content.inspection import Finding, inspect
-from monitor.pipeline_health.content.rules import parse
 from observations.configuration import InvalidConfiguration
+from observations.content.files import MAX_BYTES
+from observations.content.inspection import Finding, inspect
+from observations.content.rules import parse
 
 from .support import ROOT, listing
 from .test_pipeline_health import KEY, EngineCase

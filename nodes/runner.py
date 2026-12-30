@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from itertools import batched
 
@@ -41,10 +41,12 @@ class Runner:
         engine: Engine,
         nodes: Mapping[str, Node],
         read_seconds: float = READ_SECONDS,
+        after_look: Callable[[], None] | None = None,
     ) -> None:
         self.engine = engine
         self.nodes = nodes
         self.read_seconds = read_seconds
+        self.after_look = after_look
         self.states = {name: SourceState() for name in nodes}
 
     @property
@@ -58,6 +60,9 @@ class Runner:
 
             if now_ms >= state.next_read_ms or state.behind:
                 self.look(name, node, state, now_ms)
+
+                if self.after_look is not None:
+                    self.after_look()
 
         return self.engine.check()
 

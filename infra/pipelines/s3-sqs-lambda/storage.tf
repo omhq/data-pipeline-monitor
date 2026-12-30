@@ -27,7 +27,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "evidence" {
     status = "Enabled"
     filter {}
     expiration {
-      days = 7
+      days = 1 # The monitor lists every file, so keep only a few.
     }
     abort_incomplete_multipart_upload {
       days_after_initiation = 1

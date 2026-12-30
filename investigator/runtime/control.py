@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from incidents.queue import budget_status
-from monitor import pool, state
-from monitor.configurations import YAML_FILENAME
+from legacy_monitor import pool, state
+from legacy_monitor.configurations import YAML_FILENAME
 from observations.console import configure_logging, write_json
 
 from . import monitor_state
@@ -78,7 +78,7 @@ def configure_collector(pipelines: Path | None = None) -> None:
     arguments = [
         str(ROOT / "collector-venv-py314/bin/python"),
         "-m",
-        "monitor.configure",
+        "legacy_monitor.configure",
         "--approved",
         str(RUNTIME_CONFIG),
         "--root",
@@ -395,7 +395,7 @@ def main() -> None:
         module = (
             "investigator.runtime.chat"
             if action == "chat"
-            else "monitor.events"
+            else "legacy_monitor.events"
         )
         raise SystemExit(
             subprocess.call(

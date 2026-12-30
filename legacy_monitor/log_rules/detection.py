@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from typing import Any
 
-from monitor.pool import MonitorEvent
+from legacy_monitor.pool import MonitorEvent
 from observations.configuration import fingerprint
 
 from .definition import SEVERITIES

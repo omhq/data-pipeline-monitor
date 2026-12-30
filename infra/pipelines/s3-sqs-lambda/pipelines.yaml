@@ -1,83 +1,92 @@
 version: 1
 
-logs:
+sources:
+  # A file is due every minute. Its ID is a hash of that minute.
+  timetable:
+    node: schedule
+    repeat: 1m
+    hash: 24
+
   loader_logs:
-    connector: cloudwatch_logs
-    region: us-east-1
-    location: /aws/lambda/mock-s3-sqs-lambda-loader
-    poll_interval: 1m
+    node: cloudwatch_logs
+    connection: aws
+    log_group: /aws/lambda/mock-s3-sqs-lambda-loader
+
+  orders_files:
+    node: s3_files
+    connection: aws
+    bucket: mock-s3-sqs-lambda-YOUR_ACCOUNT_ID-us-east-1
+    file: "output/{delivery}.json"
+    open: json
+    columns:
+      record_id: whole_number
+      customer_id: text
+      region: text
+      ordered_at: timestamp
+      paid: boolean
+      amount: number
+      email: {type: text, allow_bad: 10%}
+      archive: {type: boolean, optional: true}
+
+  summary_files:
+    node: s3_files
+    connection: aws
+    bucket: mock-s3-sqs-lambda-YOUR_ACCOUNT_ID-us-east-1
+    file: "output/summaries/{delivery}.csv"
+    open: csv
+    columns:
+      region: text
+      orders: whole_number
+      amount: number
 
 pipelines:
   mock_orders:
-    # A file is due every minute, on the minute.
-    schedule:
-      kind: interval
-      every: 1m
-      anchor: "2026-01-01T00:00:00Z"
-    identity:
-      kind: sha256
-      timestamp_format: utc_seconds
-      length: 24
-    grace_period: 5m
+    things:
+      delivery: {label: due_at}
 
-    expect:
-      # The orders file has the right number of rows, and the right values.
-      orders:
-        folder: pipeline_output
-        file: "{delivery_id}.json"
-        rows:
-          at_least: 10
-          usual:
-            between: [15, 25]
-        fields:
-          record_id: whole_number
-          customer_id: text
-          region: text
-          ordered_at: timestamp
-          paid: boolean
-          amount: number
-          email:
-            type: text
-            allow_bad: 10%
-          archive:
-            type: boolean
-            optional: true
-
-      # The CSV summary always has one row for each region.
-      summary:
-        folder: pipeline_output
-        file: "summaries/{delivery_id}.csv"
-        rows:
-          equals: 3
-        fields:
-          region: text
-          orders: whole_number
-          amount: number
-
-      # The loader says in its log that it wrote the file.
-      load_logged:
-        log: loader_logs
-        delivery_field: run_id
-        field: event
-        equals: output_written
-
-    problems:
-      load_failed:
-        log: loader_logs
-        severity: error
-        match:
-          all:
-            - regex: '"pipeline"\s*:\s*"synthetic-loader"'
-            - regex: '"status"\s*:\s*"failed"'
-
+    events:
+      due:
+        source: timetable
+        thing: {delivery: name}
+        keep: {due_at: time}
+      loaded:
+        source: loader_logs
+        when: {event: output_written}
+        thing: {delivery: run_id}
+      failed:
+        source: loader_logs
+        when: {event: step_failed}
+        thing: {delivery: run_id}
       negative_amount:
-        log: loader_logs
-        severity: warning
-        match:
-          any:
-            - contains: suspicious_amount
+        source: loader_logs
+        when: {event: suspicious_amount}
+        thing: {delivery: run_id}
+      orders_stored:
+        source: orders_files
+        thing: {delivery: delivery}
+        keep: {rows: rows, problem: problem}
+      summary_stored:
+        source: summary_files
+        thing: {delivery: delivery}
+        keep: {rows: rows, problem: problem}
 
-    related_files:
-      input:
-        folder: pipeline_input
-        file: "{delivery_id}.json"
+    rules:
+      # Both files arrive, and the loader says so in its log.
+      orders_arrive: {after: due, expect: orders_stored, within: 5m}
+      summary_arrives: {after: due, expect: summary_stored, within: 5m}
+      load_is_logged: {after: due, expect: loaded, within: 5m}
+
+      # The loader does not fail, or a retry works.
+      load_works: {never: failed, cleared_by: loaded}
+      amounts_are_positive: {never: negative_amount, otherwise: warning}
+
+      # The files hold what they should.
+      orders_are_complete: {value: orders_stored.rows, at_least: 10}
+      orders_are_usual:
+        value: orders_stored.rows
+        at_least: 15
+        at_most: 25
+        otherwise: warning
+      orders_are_valid: {value: orders_stored.problem, equals: ""}
+      summary_is_complete: {value: summary_stored.rows, equals: 3}
+      summary_is_valid: {value: summary_stored.problem, equals: ""}

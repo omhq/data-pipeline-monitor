@@ -35,6 +35,7 @@ class CloudWatchLogs(Node):
     delay = "2m"
 
     def prepare(self) -> None:
+        assert isinstance(self.connection, Aws)
         allowed = self.connection.setting["log_groups"]
 
         if self.setting["log_group"] not in allowed:

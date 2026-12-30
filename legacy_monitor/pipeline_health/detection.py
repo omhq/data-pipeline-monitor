@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from typing import Any
 
-from monitor.pool import Level, MonitorEvent
+from legacy_monitor.pool import Level, MonitorEvent
 
 LEVELS: dict[str, Level] = {
     "pass": "good",

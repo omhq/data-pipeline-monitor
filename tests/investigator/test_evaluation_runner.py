@@ -17,7 +17,7 @@ from evals import run_live_cases as runner
 from incidents.database import connect
 from incidents.queue import claim, finish
 from investigator.runtime.deploy import PROJECT_ROOT
-from monitor import pool
+from legacy_monitor import pool
 from observations.files import install_bytes
 from observations.subscriptions import manifest
 from observations.yaml import dump_yaml
@@ -129,7 +129,7 @@ class EvaluationRunnerTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("Collection plan is valid", result.stderr)
-            elif command[2] == "monitor.log_rules.cli":
+            elif command[2] == "legacy_monitor.log_rules.cli":
                 result = execute(
                     [*command, "--validate-only"],
                     cwd=cwd,

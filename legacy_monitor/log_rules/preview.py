@@ -2,7 +2,7 @@ import argparse
 from collections.abc import Sequence
 from pathlib import Path
 
-from monitor.definition import compile_definition
+from legacy_monitor.definition import compile_definition
 from observations.console import write_json
 from observations.yaml import load_yaml
 

@@ -1,16 +1,22 @@
 version: 1
-account_id: "YOUR_ACCOUNT_ID" # Keep the quotes.
-region: us-east-1
 
-# What the monitor may read.
-bucket: your-existing-bucket
-log_group: /your/existing/log-group
-collection_log_groups: [] # More log groups, if you need them.
-cloudtrail_resource_names: [] # Follow changes to these AWS resources.
+# What the monitor may read. Definitions can only use what is listed here.
+connections:
+  aws:
+    kind: aws
+    account_id: "YOUR_ACCOUNT_ID" # Keep the quotes.
+    region: us-east-1
+    authentication:
+      source: file
+      path: /config/aws.json # `make up` puts your sign-in here.
+      # Use a read-only role instead of your profile's own permissions.
+      # assume_role_arn: arn:aws:iam::YOUR_ACCOUNT_ID:role/YOUR_READ_ROLE
+    log_groups:
+      - /your/existing/log-group
+    folders:
+      - your-existing-bucket/output/
 
 # Email alerts. Leave out to only save events.
-# alert_topic_arn: arn:aws:sns:us-east-1:YOUR_ACCOUNT_ID:YOUR_TOPIC
-
-# Use a read-only role instead of your profile's own permissions.
-# authentication:
-#   assume_role_arn: arn:aws:iam::YOUR_ACCOUNT_ID:role/YOUR_READ_ROLE
+# alerts:
+#   connection: aws
+#   topic_arn: arn:aws:sns:us-east-1:YOUR_ACCOUNT_ID:YOUR_TOPIC

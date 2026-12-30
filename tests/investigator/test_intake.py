@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from incidents.database import connect
 from investigator import intake
-from monitor import pool
+from legacy_monitor import pool
 
 from .test_collector import RUN, detected, event
 from .test_executor import CONFIG

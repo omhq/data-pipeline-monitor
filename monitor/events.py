@@ -1,60 +1,51 @@
-import argparse
-from collections.abc import Sequence
+import re
+from collections.abc import Collection
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
-from observations.console import write_json
+from engine.records import LEVELS, Level
+from engine.store import Store
+from nodes.times import iso
 
-from . import pool, state
+from .watch import FOLDER
 
 
-def main(arguments: Sequence[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(
-        prog="events", description="List recent monitoring events."
-    )
-    parser.add_argument("--state", type=Path, default=state.DIRECTORY)
-    parser.add_argument(
-        "--level",
-        action="append",
-        choices=pool.LEVELS,
-        help="Repeat to select several levels; defaults to all",
-    )
-    parser.add_argument("--subject", help="A pipeline ID or source name")
-    parser.add_argument("--limit", type=int, default=20)
-    parser.add_argument(
-        "--details", action="store_true", help="Include recorded evidence"
-    )
-    args = parser.parse_args(arguments)
+def read_events(
+    directory: Path,
+    limit: int = 20,
+    levels: Collection[Level] = LEVELS,
+    pipeline: str | None = None,
+    thing: str | None = None,
+    *,
+    current: bool = False,
+) -> list[dict[str, Any]]:
+    """Return the newest events of every definition, oldest first.
 
-    if not 1 <= args.limit <= 1000:
-        parser.error("--limit must be between 1 and 1000")
+    ``current`` leaves out problems that were fixed since.
+    """
+    found = []
 
-    path = args.state / pool.FILENAME
+    for path in sorted((directory / FOLDER).glob("*.sqlite3")):
+        with closing(Store(path, readonly=True)) as store:
+            found += [
+                (path.stem, item)
+                for item in store.recent(
+                    limit, levels, pipeline, thing, standing=current
+                )
+            ]
 
-    if not path.exists():
-        return
-
-    with closing(pool.connect(path, readonly=True)) as database:
-        found = pool.recent(
-            database, args.limit, args.level or pool.LEVELS, args.subject
-        )
-
-    for stored in reversed(found):
-        event = stored.event
-        record: dict[str, object] = {
-            "id": event.identifier,
-            "level": event.level,
-            "kind": event.kind,
-            "subject": event.subject,
-            "detected_at": event.detected_at,
-            "summary": event.summary,
+    found.sort(key=lambda entry: entry[1].at_ms)
+    return [
+        {
+            "level": item.level,
+            "at": re.sub(r"\.\d+", "", iso(item.at_ms)),
+            "definition": definition,
+            "pipeline": item.pipeline,
+            "rule": item.rule,
+            "thing": item.label,
+            "message": item.message,
+            "recovered": item.recovered,
         }
-
-        if args.details:
-            record["details"] = event.details
-
-        write_json(record)
-
-
-if __name__ == "__main__":
-    main()
+        for definition, item in found[-limit:]
+    ]

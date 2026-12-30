@@ -9,6 +9,8 @@ NUMBER = re.compile(r"[+-]?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]{1,3})?")
 
 type Level = Literal["good", "warning", "bad"]
 
+LEVELS: tuple[Level, ...] = ("good", "warning", "bad")
+
 
 @dataclass(frozen=True)
 class Record:

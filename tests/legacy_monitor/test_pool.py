@@ -7,8 +7,8 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from monitor import events as command
-from monitor import pool
+from legacy_monitor import events as command
+from legacy_monitor import pool
 
 EVENT = pool.MonitorEvent(
     identifier="health-1-fail",

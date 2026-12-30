@@ -12,9 +12,9 @@ from unittest.mock import patch
 from incidents.database import connect
 from investigator.runtime import investigation_worker
 from investigator.runtime.deploy import PROJECT_ROOT
-from monitor.definition import compile_definition
-from monitor.log_rules.definition import flatten
-from monitor.log_rules.matching import Matcher
+from legacy_monitor.definition import compile_definition
+from legacy_monitor.log_rules.definition import flatten
+from legacy_monitor.log_rules.matching import Matcher
 from observations.console import configure_logging, write_json
 from observations.yaml import load_yaml
 from pipeline.logging_config import (
@@ -161,7 +161,7 @@ class LoggingTests(unittest.TestCase):
                 [
                     sys.executable,
                     "-m",
-                    "monitor.log_rules.preview",
+                    "legacy_monitor.log_rules.preview",
                     "--definition",
                     str(TEMPLATE),
                     "--log",

@@ -1,3 +1,4 @@
+import time
 from collections import Counter
 from collections.abc import Mapping
 from contextlib import closing
@@ -18,7 +19,7 @@ from .registry import CONNECTIONS, NODES, create_nodes
 from .runner import READ_SECONDS, Runner
 
 MAX_FINDINGS = 200
-MAX_READS = 1000
+TRY_SECONDS = 300
 
 
 class Workbench:
@@ -39,7 +40,8 @@ class Workbench:
             kinds = [
                 kind
                 for kind, connection in CONNECTIONS.items()
-                if issubclass(connection, node.connection_type)
+                if node.connection_type is not None
+                and issubclass(connection, node.connection_type)
             ]
             nodes.append({**node.describe(), "connection": kinds})
 
@@ -79,11 +81,16 @@ class Workbench:
         return {"records": found}
 
     def try_out(
-        self, value: object, start_ms: int, end_ms: int
+        self,
+        value: object,
+        start_ms: int,
+        end_ms: int,
+        seconds: float = TRY_SECONDS,
     ) -> dict[str, Any]:
         """Run a definition over past time and return what it would say.
 
-        It uses a memory of its own, which is thrown away.
+        It uses a memory of its own, which is thrown away. It stops after a
+        while, and then says that it is not complete.
         """
         try:
             definition = parse(value)
@@ -107,10 +114,12 @@ class Workbench:
 
             findings = []
 
-            for _ in range(MAX_READS):
+            stop_at = time.monotonic() + seconds
+
+            while True:
                 findings += runner.tick(end_ms)
 
-                if not runner.behind:
+                if not runner.behind or time.monotonic() > stop_at:
                     break
 
             return {

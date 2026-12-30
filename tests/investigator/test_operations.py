@@ -16,10 +16,10 @@ from investigator.runtime import (
     services,
 )
 from investigator.runtime import reset_collector as reset
-from monitor import pool, state
-from monitor.configure import TEMPLATES, configure
+from legacy_monitor import pool, state
+from legacy_monitor.configure import TEMPLATES, configure
 from observations import store
-from tests.monitor.test_pool import EVENT
+from tests.legacy_monitor.test_pool import EVENT
 
 APPROVED: dict[str, Any] = {
     "account_id": "111111111111",

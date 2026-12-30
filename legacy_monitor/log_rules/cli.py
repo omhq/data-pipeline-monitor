@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from monitor import pool
+from legacy_monitor import pool
 from observations import store
 from observations.console import configure_logging
 from observations.files import exclusive_lock, install_bytes

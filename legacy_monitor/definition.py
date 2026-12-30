@@ -1,8 +1,8 @@
 from dataclasses import dataclass
 from typing import Any
 
-from monitor.log_rules import definition as log_rules
-from monitor.pipeline_health import definition as pipeline_health
+from legacy_monitor.log_rules import definition as log_rules
+from legacy_monitor.pipeline_health import definition as pipeline_health
 from observations.configuration import (
     InvalidConfiguration,
     fields,

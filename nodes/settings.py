@@ -69,6 +69,17 @@ def texts(value: object) -> tuple[str, ...]:
     return tuple(text(item) for item in value)
 
 
+def choice(*allowed: str) -> Callable[[object], str]:
+    def read(value: object) -> str:
+        if type(value) is not str or value not in allowed:
+            shown = ", ".join(item for item in allowed if item)
+            raise InvalidConfiguration(f"Use one of {shown}")
+
+        return value
+
+    return read
+
+
 def anything_named(value: object) -> Mapping[str, Any]:
     if type(value) is not dict:
         raise InvalidConfiguration("Use named values")

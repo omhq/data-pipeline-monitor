@@ -6,24 +6,22 @@ The only things it sends to AWS are its own alerts and a sign that it is running
 ## Approve what it can read
 
 On your computer, edit `.local/monitor/config/access.yaml`, then run `make restart`.
-For EC2, edit `infra/monitor/terraform.tfvars`, review and apply the plan, then
+It lists [connections](NODES.md#connections). For EC2, edit
+`infra/monitor/terraform.tfvars`, review and apply the plan, then
 [deploy](SETUP.md#install-or-update-the-monitor).
 
-| `access.yaml` | EC2 setting | Allows |
-| --- | --- | --- |
-| `bucket` | `evidence_bucket_name` | One S3 bucket, under `input/`, `output/`, and `runs/` |
-| `log_group` | `evidence_log_group` | The main log group |
-| `collection_log_groups` | same | More log groups |
-| `cloudtrail_resource_names` | same | Change history for these resources |
+| EC2 setting | Allows |
+| --- | --- |
+| `evidence_bucket_name` | One S3 bucket, under `input/`, `output/`, and `runs/` |
+| `evidence_log_group` | The main log group |
+| `collection_log_groups` | More log groups |
 
-In your YAML, `pipeline_output` means the `output/` folder of that bucket, and
-`pipeline_input` means `input/`.
+A definition can only use what is approved here, whether you or an AI wrote it. Nothing in
+the monitor can change `access.yaml`.
 
-Your YAML rules can only use what is approved here.
-
-Delivery checks look for file names. They only open a file when you add `rows` or
-`fields` [rules](OBSERVATION_CONFIG.md#check-what-is-inside) for it, and they never
-save its contents.
+The monitor saves the IDs and values that a definition asks it to `keep`, for about a
+week. It never saves what is inside a file. Alerts and events show IDs, labels, and
+compared values, so choose ones you are happy to see in an email.
 
 ## Your AWS sign-in
 

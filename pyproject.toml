@@ -23,6 +23,7 @@ include = [
     "observations",
     "incidents",
     "monitor",
+    "legacy_monitor",
     "investigator",
     "tool_boundary",
     "pipeline",

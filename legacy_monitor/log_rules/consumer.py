@@ -2,7 +2,7 @@ import json
 import sqlite3
 from typing import Any
 
-from monitor import pool
+from legacy_monitor import pool
 from observations.configuration import fingerprint
 from observations.delivery import read_batch
 from observations.subscriptions import Subscription, bindings, manifest

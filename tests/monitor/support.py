@@ -1,91 +1,85 @@
-import re
-from collections.abc import Callable
+import tempfile
+import unittest
 from pathlib import Path
 from typing import Any
 
-import yaml
+from monitor.access import load_access
+from monitor.definitions import Definitions
+from monitor.service import Service
+from nodes.workbench import Workbench
+from observations.yaml import dump_yaml
+from tests.nodes.support import AWS, FakeLogs
 
-from monitor.definition import compile_definition
-from monitor.pipeline_health.evidence import (
-    EvidenceReader,
-    EvidenceUnavailable,
-)
-
-ROOT = Path(__file__).resolve().parents[2]
-CONFIG: dict[str, Any] = {
-    "health_resources": {
-        "pipeline_output": {
-            "adapter": "s3_object",
-            "bucket": "example-lab-bucket",
-            "region": "us-east-1",
-            "prefix": "output/",
-        },
-        "pipeline_input": {
-            "adapter": "s3_object",
-            "bucket": "example-lab-bucket",
-            "region": "us-east-1",
-            "prefix": "input/",
-        },
-    },
-    "cloudtrail_resource_names": [],
-    "account_id": "111111111111",
-    "region": "us-east-1",
-    "bucket": "example-lab-bucket",
-    "log_group": "/aws/lambda/example-loader",
-}
+ACCESS: dict[str, Any] = {"version": 1, "connections": {"aws": AWS}}
 
 
-def documented_definitions() -> list[dict[str, Any]]:
-    """Compile the guide's examples with context for tests that read it."""
-    guide = (ROOT / "docs/OBSERVATION_CONFIG.md").read_text()
-    definitions = [
-        compile_definition(yaml.safe_load(block)).pipeline_health
-        for block in re.findall(r"```yaml\n(version:.*?)\n```", guide, re.S)
-    ]
-
-    for definition in definitions:
-        for identifier, pipeline in definition["pipelines"].items():
-            pipeline["investigation"] = {
-                "objective": f"Explain the missing {identifier} delivery.",
-                "instructions": f"Compare {identifier} with its last run.",
+def jobs(**rule: Any) -> str:
+    """A definition that says every started job must finish at once."""
+    value = {
+        "version": 1,
+        "sources": {
+            "app": {
+                "node": "cloudwatch_logs",
+                "connection": "aws",
+                "log_group": "/app",
+                "delay": "0s",
+                "every": "1s",
             }
-
-    return definitions
-
-
-def listing(
-    prefix: str, keys: tuple[str, ...] = (), *, complete: bool = True
-) -> dict[str, Any]:
-    return {
-        "Name": CONFIG["bucket"],
-        "Prefix": prefix,
-        "Contents": [{"Key": key, "Size": 10} for key in keys],
-        "KeyCount": len(keys),
-        "IsTruncated": not complete,
+        },
+        "pipelines": {
+            "jobs": {
+                "things": {"job": {}},
+                "events": {
+                    "started": {
+                        "source": "app",
+                        "when": {"at": "start"},
+                        "thing": {"job": "job"},
+                    },
+                    "done": {
+                        "source": "app",
+                        "when": {"at": "done"},
+                        "thing": {"job": "job"},
+                    },
+                },
+                "rules": {
+                    "finishes": {
+                        "after": "started",
+                        "expect": "done",
+                        "within": "1s",
+                        **rule,
+                    }
+                },
+            }
+        },
     }
+    return dump_yaml(value).decode()
 
 
-class FakeReader(EvidenceReader):
-    """Answers from memory and records each requested read."""
+class MonitorTestCase(unittest.TestCase):
+    """A monitor with made-up logs and folders of its own."""
 
-    def __init__(
-        self,
-        respond: Callable[[str], dict[str, Any]] = listing,
-        store: Path | None = None,
-    ) -> None:
-        super().__init__(store)
-        self.respond = respond
-        self.prefixes: list[str] = []
-        self.objects: dict[str, bytes] = {}
-        self.reads: list[str] = []
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.config = Path(temporary.name) / "config"
+        self.data = Path(temporary.name) / "data"
+        self.config.mkdir()
+        self.data.mkdir()
 
-    def list_objects(self, bucket: str, prefix: str) -> dict[str, Any]:
-        self.prefixes.append(prefix)
-        return self.respond(prefix)
+    def write(self, access: dict[str, Any]) -> None:
+        (self.config / "access.yaml").write_bytes(dump_yaml(access))
 
-    def read_object(self, bucket: str, key: str, max_bytes: int) -> bytes:
-        if key not in self.objects:
-            raise EvidenceUnavailable("not_found")
+    def start(self, access: dict[str, Any] = ACCESS) -> None:
+        self.write(access)
+        self.access = load_access(self.config)
+        self.logs = FakeLogs.replace_in(self.access.connections, "aws", [])
+        self.definitions = Definitions(
+            self.data, Workbench(self.access.connections)
+        )
+        self.addCleanup(self.definitions.close)
+        self.service = Service(self.access, self.definitions, self.data)
+        self.addCleanup(self.service.close)
 
-        self.reads.append(key)
-        return self.objects[key]
+    def publish(self, name: str, yaml: str) -> None:
+        self.definitions.save_draft(name, yaml)
+        self.definitions.publish(name)

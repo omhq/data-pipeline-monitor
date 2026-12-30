@@ -1,7 +1,7 @@
 from typing import TYPE_CHECKING, Any, Callable
 
-from monitor.pipeline_health.definition import Expectation, Pipeline
-from monitor.pipeline_health.schedules import Occurrence
+from legacy_monitor.pipeline_health.definition import Expectation, Pipeline
+from legacy_monitor.pipeline_health.schedules import Occurrence
 from observations.configuration import InvalidConfiguration
 from tool_boundary.models import PolicyDenied, PolicyLimits, ResourceContext
 from tool_boundary.resource_policy import ResourcePolicy
@@ -10,8 +10,8 @@ from tool_boundary.validation import fields, integer, require, wall_time_ms
 from . import supporting_reads
 
 if TYPE_CHECKING:
-    from monitor.pipeline_health.evaluator import DeliveryChecks
-    from monitor.pipeline_health.evidence import Target
+    from legacy_monitor.pipeline_health.evaluator import DeliveryChecks
+    from legacy_monitor.pipeline_health.evidence import Target
     from tool_boundary.models import ApprovedAction
     from tool_boundary.registry import ConfiguredTools
 

@@ -1,10 +1,11 @@
-# Tracking engine
+# Describe a pipeline
 
-The tracking engine follows things through a pipeline: files, orders, reports,
+A definition is a YAML file that says what a healthy pipeline looks like. The tracking
+engine uses it to follow things through a pipeline: files, orders, reports,
 or anything else with an ID. It tells you when one is late, missing, or wrong.
 
-It is new. It works and has tests, but the monitor does not use it yet.
-[Nodes](NODES.md) bring it records.
+[Nodes](NODES.md) bring it records. To save, try, and publish a definition, see
+[daily use](OPERATIONS.md#change-what-is-monitored).
 
 ## The idea
 
@@ -60,7 +61,8 @@ pipelines:
         otherwise: warning
 ```
 
-Two full examples are tested with the engine:
+Three full examples are tested: the
+[mock pipeline](../infra/pipelines/s3-sqs-lambda/pipelines.yaml),
 [files and ZIPs](../tests/engine/pipelines/files.yaml), and
 [orders and reports](../tests/engine/pipelines/orders.yaml).
 
@@ -134,6 +136,6 @@ The first group that matches wins.
   orders are in a report, you can only compare totals.
 - A deadline starts at the first `after` event for an ID. For something that
   repeats, put the date in the ID, such as `thing: {report: [name, day]}`.
-- To notice that nothing came at all, a source must say that it was expected,
-  such as one record a day.
+- To notice that nothing came at all, something must say that it was due. Use a
+  [schedule](NODES.md#schedule).
 - When a link finds a thing by a kept value, that value must be unique.

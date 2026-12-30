@@ -4,30 +4,25 @@ Data Pipeline Monitor is one container. Start it on your computer. Move it to EC
 when you want it running all the time. Run every command here from the project
 folder on your computer.
 
-It needs two files, both in `.local/monitor/config/`:
+It needs two things from you:
 
-| File | What it says |
+| What | Where it lives |
 | --- | --- |
-| `pipelines.yaml` | What healthy looks like |
-| `access.yaml` | What the monitor may read on AWS |
-
-Git ignores this folder.
+| What the monitor may read | `access.yaml` in `.local/monitor/config/`, which Git ignores |
+| What healthy looks like | [Definitions](ENGINE.md), which you save in the monitor |
 
 ## Run on your computer
 
 You need Docker, Make, and AWS CLI v2. Your logs and files stay on AWS.
 
-1. Create the two files. This uses the YAML for the
-   [mock pipeline](#add-the-mock-pipeline). You can also
-   [write your own](OBSERVATION_CONFIG.md).
+1. Create `access.yaml`:
 
    ```bash
    mkdir -p .local/monitor/config
    cp access.example.yaml .local/monitor/config/access.yaml
-   cp infra/pipelines/s3-sqs-lambda/pipelines.yaml .local/monitor/config/
    ```
 
-2. Fill in your account, bucket, and log group in `access.yaml`.
+2. Fill in your account, log groups, and S3 folders.
 
 3. Start it:
 
@@ -35,7 +30,8 @@ You need Docker, Make, and AWS CLI v2. Your logs and files stay on AWS.
    make up AWS_PROFILE=YOUR_PROFILE
    ```
 
-4. Check it:
+4. Tell it [what to monitor](OPERATIONS.md#change-what-is-monitored), or
+   [add the mock pipeline](#add-the-mock-pipeline). Then check it:
 
    ```bash
    make status
@@ -79,14 +75,16 @@ says it will be replaced.
 make deploy AWS_PROFILE=YOUR_PROFILE SSH_KEY=~/.ssh/YOUR_KEY.pem
 ```
 
-This checks your `pipelines.yaml`, builds the image, stores it in your private AWS
-registry (ECR), and starts it on the server. The server gets its own `access.yaml`
-from Terraform. Your AWS sign-in never leaves your computer.
+This builds the image, stores it in your private AWS registry (ECR), and starts it on the
+server. The server gets its own `access.yaml` from Terraform. Your AWS sign-in never
+leaves your computer.
 
-Run the same command after changing the YAML or the code. Events are kept. If the new
+Run the same command after changing the access or the code. Events and definitions are
+kept. If the new
 version doesn't start, the old one comes back.
 
-Then check it:
+A new server has no definitions. [Send it yours](OPERATIONS.md#change-what-is-monitored),
+then check it:
 
 ```bash
 make server ARGS="status" AWS_PROFILE=YOUR_PROFILE SSH_KEY=~/.ssh/YOUR_KEY.pem
@@ -119,9 +117,17 @@ delete each one on its own.
    terraform -chdir=infra/pipelines/s3-sqs-lambda output -json pipeline
    ```
 
-   Put them in `access.yaml`, or in `infra/monitor/terraform.tfvars` for EC2.
+   Add them to `access.yaml`, with the bucket as `YOUR_BUCKET/output/`. For EC2, put them
+   in `infra/monitor/terraform.tfvars`.
 
-4. Copy its `pipelines.yaml` into `.local/monitor/config/`. It is ready to use.
+4. Start the monitor, then add the pipeline's definition with your account ID in it:
+
+   ```bash
+   sed "s/YOUR_ACCOUNT_ID/123456789012/" \
+     infra/pipelines/s3-sqs-lambda/pipelines.yaml > .local/mock_orders.yaml
+   make draft NAME=mock_orders FILE=.local/mock_orders.yaml
+   make publish NAME=mock_orders
+   ```
 
 Create the mock pipeline before the monitor, so the monitor doesn't report files that
 were never made.
@@ -135,8 +141,8 @@ terraform -chdir=infra/pipelines/s3-sqs-lambda destroy
 ## Hermes
 
 Hermes is the optional AI agent. It is moving to its own containers. Until then it
-only runs on your computer, in an older container with its own copy of the monitor. It
-does not read the events of the monitor above, and it can't run on EC2.
+only runs on your computer, in an older container with [older checks](OBSERVATION_CONFIG.md)
+of its own. It does not read the events of the monitor above, and it can't run on EC2.
 
 1. Create its settings and fill them in. Set `hermes_enabled: true`:
 

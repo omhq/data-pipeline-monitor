@@ -8,9 +8,12 @@ the user's current instructions take precedence.
 - The product is a pipeline monitoring engine: YAML describes a healthy pipeline
   and the engine emits good, warning, and bad events. Hermes is an optional
   reader of that event pool.
-- Keep `monitor/`, `collector/`, `observations/`, `aws_access/`, and `deploy/` free
-  of `incidents`, `tool_boundary`, and `investigator` imports. Installing, running,
-  and operating the engine must not need Hermes or its containers.
+- Keep `engine/`, `nodes/`, `monitor/`, `collector/`, `observations/`,
+  `aws_access/`, and `deploy/` free of `incidents`, `tool_boundary`,
+  `investigator`, and `legacy_monitor` imports. `legacy_monitor/` holds older
+  checks that only Hermes uses. Keep `engine/` free of any source or provider.
+  Installing, running, and operating the engine must not need Hermes or its
+  containers.
 - Build reproducible examples for failed, late, missing, or incorrect
   data, pipeline failures, and unavailable dependencies. Follow related
   infrastructure when evidence calls for it; general infrastructure management
@@ -21,8 +24,10 @@ the user's current instructions take precedence.
   Let Hermes choose evidence and hypotheses within authorized access. Keep
   unknown and partial states explicit: aggregate freshness cannot prove every
   file loaded.
-- See [observation configuration](docs/OBSERVATION_CONFIG.md) for implemented
-  CloudWatch settings. The current task sets priorities.
+- See [describe a pipeline](docs/ENGINE.md) and [nodes](docs/NODES.md) for the
+  implemented settings. AI is expected to write definitions, so keep every
+  mistake explained and every answer plain data. The current task sets
+  priorities.
 - Keep dependencies small. Resolve the user's dependency constraint before
   adding a library or agent framework. Do not hand-write a YAML parser.
 

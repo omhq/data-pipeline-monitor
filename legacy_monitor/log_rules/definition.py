@@ -1,6 +1,6 @@
 from typing import Any
 
-from monitor.investigation import validate_investigation
+from legacy_monitor.investigation import validate_investigation
 from observations.configuration import (
     InvalidConfiguration,
     fields,

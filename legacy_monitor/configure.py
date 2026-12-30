@@ -6,10 +6,10 @@ from typing import Any
 
 from collector.definition import plan, resolve_sources, validate
 from collector.registered import CONNECTORS
-from monitor.log_rules.definition import flatten
-from monitor.log_rules.matching import Matcher
-from monitor.pipeline_health.collection import with_collection
-from monitor.pipeline_health.definition import bind, parse
+from legacy_monitor.log_rules.definition import flatten
+from legacy_monitor.log_rules.matching import Matcher
+from legacy_monitor.pipeline_health.collection import with_collection
+from legacy_monitor.pipeline_health.definition import bind, parse
 from observations.configuration import InvalidConfiguration
 from observations.console import configure_logging
 from observations.files import install_bytes

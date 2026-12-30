@@ -1,7 +1,7 @@
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from monitor.pipeline_health.evidence import Target
+from legacy_monitor.pipeline_health.evidence import Target
 
 if TYPE_CHECKING:
     from tool_boundary.models import ApprovedAction

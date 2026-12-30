@@ -121,6 +121,7 @@ def run_json(
                     (b"(AccessDenied", "access_denied"),
                     (b"(NoSuchKey)", "not_found"),
                     (b"(ResourceNotFoundException)", "not_found"),
+                    (b"(InvalidObjectState", "archived"),
                     (b"(ExpiredToken", "credentials_expired"),
                     (b"(Throttling", "throttled"),
                 ):

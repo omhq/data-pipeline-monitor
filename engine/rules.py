@@ -178,7 +178,7 @@ def show(value: object) -> str:
         number = as_number(value)
         return str(value) if number is None else show_number(number)
     if type(value) is str:
-        return value if len(value) <= 80 else value[:77] + "..."
+        return value[:77] + "..." if len(value) > 80 else value or "empty"
 
     return "missing" if value is None else str(value).lower()
 

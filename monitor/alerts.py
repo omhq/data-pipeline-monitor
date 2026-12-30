@@ -1,110 +1,108 @@
 import json
-from collections.abc import Callable
-from contextlib import closing
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
+from engine.records import Finding
+from engine.store import Store
+from nodes.times import iso
 from observations.files import install_bytes
 
-from . import pool
-from .pool import MonitorEvent
-
 FILENAME = "alerts.json"
+POSITION = "alerted_through"
 INTERVAL_SECONDS = 3600
-LOOKBACK_SECONDS = 86400
-MAX_EVENTS = 5000
+PAGE = 1000
 MAX_LINES = 10
+MAX_EXAMPLES = 3
+MAX_TEXT = 300
+# Linux allows 128 KiB for one argument of a command.
+MAX_BYTES = 100_000
 
 type Publish = Callable[[str, str], None]
 
 
-def load(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        return {"pool": None, "sequence": 0, "sent_at": 0}
-
-    return json.loads(path.read_text())
-
-
-def recovered(event: MonitorEvent) -> bool:
-    return event.level == "good" and event.details.get("recovered") is True
+def plain(text: str) -> str:
+    """Records can hold anything, so keep only what an email can show."""
+    text = "".join(item if item.isprintable() else " " for item in text)
+    return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 3] + "..."
 
 
 @dataclass
 class Group:
-    """The same problem, or the same kind of recovery, seen many times."""
+    """The same rule, broken or fixed, for any number of things."""
 
-    label: str
-    text: str
-    times: int = 0
-    latest: int = 0
+    word: str
+    rule: str
+    findings: list[Finding] = field(default_factory=list)
 
-    def describe(self) -> str:
-        count = "once," if self.times == 1 else f"{self.times:,} times, last"
-        latest = datetime.fromtimestamp(self.latest, UTC)
-        return (
-            f"  {self.label}  {self.text} "
-            f"({count} at {latest:%Y-%m-%d %H:%M} UTC)"
+    def describe(self) -> list[str]:
+        """Show the newest first. They matter most."""
+        newest = sorted(
+            self.findings, key=lambda item: item.at_ms, reverse=True
         )
+        count = len(newest)
+        times = "" if count == 1 else f" ({count:,} times)"
+        lines = [f"  {self.word}  {self.rule}{times}"]
+
+        for item in newest[:MAX_EXAMPLES]:
+            at = iso(item.at_ms)[:16].replace("T", " ")
+            label = plain(item.label)
+            lines.append(f"    {at} UTC  {label}: {plain(item.message)}")
+
+        if count > MAX_EXAMPLES:
+            lines.append(f"    and {count - MAX_EXAMPLES:,} more")
+
+        return lines
 
 
-def latest_states(events: list[MonitorEvent]) -> list[MonitorEvent]:
-    """Keep only the newest event for each delivery, and every log match."""
-    states = {}
+def read_news(store: Store) -> tuple[int, list[Finding]]:
+    """Return what an email should say, and the position after it.
 
-    for event in events:
-        result = event.details.get("result")
-        key = event.identifier if result is None else result["check_id"]
-        states.pop(key, None)
-        states[key] = event
+    Only the newest conclusion for each thing and rule matters. A recovery is
+    news only if the problem was bad enough for an email.
+    """
+    position = int(store.state(POSITION) or 0)
+    latest: dict[tuple[str, str, str], Finding] = {}
 
-    return list(states.values())
+    while page := store.findings(position, PAGE):
+        for sequence, item in page:
+            position = sequence
+            key = (item.pipeline, item.rule, item.thing)
 
+            if item.level == "bad" or (
+                item.recovered and store.was_bad(item, sequence)
+            ):
+                latest[key] = item
 
-def describe_problem(event: MonitorEvent) -> tuple[str, int]:
-    """Drop what differs between deliveries, so equal problems group."""
-    result = event.details.get("result")
-
-    if result is None:
-        text = event.summary.removeprefix(f"{event.subject} matched ")
-        return f"log: {text}", event.detected_at
-
-    if recovered(event):
-        outcome = "arrived late or was corrected"
-    else:
-        outcome = event.summary.partition(f"{result['occurrence']}: ")[2]
-
-    return f"{result['expectation_id']}: {outcome}", result["scheduled_at"]
+    return position, list(latest.values())
 
 
-def group(events: list[MonitorEvent]) -> list[Group]:
-    groups: dict[tuple[str, str], Group] = {}
+def compose(findings: list[Finding]) -> tuple[str, str]:
+    """Write one short email that groups equal problems."""
+    pipelines: dict[str, dict[tuple[str, str], Group]] = {}
 
-    for event in latest_states(events):
-        label = "FIXED" if recovered(event) else "BAD"
-        text, happened_at = describe_problem(event)
-        found = groups.setdefault((label, text), Group(label, text))
-        found.times += 1
-        found.latest = max(found.latest, happened_at)
+    for item in findings:
+        word = "BAD" if item.level == "bad" else "FIXED"
+        groups = pipelines.setdefault(item.pipeline, {})
+        group = groups.setdefault((word, item.rule), Group(word, item.rule))
+        group.findings.append(item)
 
-    return sorted(groups.values(), key=lambda item: (item.label, -item.times))
-
-
-def compose(events: list[MonitorEvent]) -> tuple[str, str]:
-    """Write one short email with a line for each different problem."""
-    pipelines = sorted({event.subject for event in events})
     problems = 0
     lines = []
 
-    for pipeline in pipelines:
-        groups = group([item for item in events if item.subject == pipeline])
-        problems += sum(item.label == "BAD" for item in groups)
+    for pipeline, groups in sorted(pipelines.items()):
+        ordered = sorted(
+            groups.values(),
+            key=lambda group: (group.word, -len(group.findings)),
+        )
+        problems += sum(group.word == "BAD" for group in ordered)
         lines.append(pipeline)
-        lines.extend(item.describe() for item in groups[:MAX_LINES])
 
-        if len(groups) > MAX_LINES:
-            lines.append(f"  and {len(groups) - MAX_LINES} more")
+        for group in ordered[:MAX_LINES]:
+            lines.extend(group.describe())
+
+        if len(ordered) > MAX_LINES:
+            lines.append(f"  and {len(ordered) - MAX_LINES} more rules")
 
         lines.append("")
 
@@ -114,49 +112,46 @@ def compose(events: list[MonitorEvent]) -> tuple[str, str]:
         else "recovered"
     )
     where = (
-        pipelines[0] if len(pipelines) == 1 else f"{len(pipelines)} pipelines"
+        next(iter(pipelines))
+        if len(pipelines) == 1
+        else f"{len(pipelines)} pipelines"
     )
-    lines.append("You get at most one of these emails an hour.")
-    return f"Data Pipeline Monitor: {what} in {where}"[:100], "\n".join(lines)
+    body = "\n".join(lines).encode()[:MAX_BYTES].decode(errors="ignore")
+    return (
+        f"Data Pipeline Monitor: {what} in {where}"[:100],
+        f"{body}\nYou get at most one of these emails an hour.",
+    )
 
 
-def send(directory: Path, publish: Publish, now: int) -> dict[str, Any]:
-    """Email new bad events and recoveries, at most once an hour.
+def last_sent(path: Path) -> int:
+    return json.loads(path.read_text())["sent_at"] if path.exists() else 0
+
+
+def send(
+    stores: Mapping[str, Store], directory: Path, publish: Publish, now: int
+) -> int:
+    """Email new problems and recoveries, at most once an hour.
 
     The position is saved after sending, so a crash can repeat an email but
     never lose one.
     """
-    path = directory / pool.FILENAME
-    saved = load(directory / FILENAME)
+    path = directory / FILENAME
 
-    if not path.exists():
-        return {"status": "ready", "events_sent": 0}
-    if now - saved["sent_at"] < INTERVAL_SECONDS:
-        return {"status": "waiting", "events_sent": 0}
+    if now - last_sent(path) < INTERVAL_SECONDS:
+        return 0
 
-    with closing(pool.connect(path, readonly=True)) as database:
-        identifier = pool.pool_id(database)
-        sequence = saved["sequence"] if saved["pool"] == identifier else 0
-        stored = pool.read_after(
-            database, sequence, now - LOOKBACK_SECONDS, MAX_EVENTS
-        )
+    news = {name: read_news(store) for name, store in stores.items()}
+    findings = [item for _, found in news.values() for item in found]
 
-    if not stored:
-        return {"status": "ready", "events_sent": 0}
+    if findings:
+        publish(*compose(findings))
+        install_bytes(path, json.dumps({"sent_at": now}).encode(), 0o640)
 
-    events = [
-        item.event
-        for item in stored
-        if item.event.level == "bad" or recovered(item.event)
-    ]
+    for name, (position, _) in news.items():
+        store = stores[name]
 
-    if events:
-        publish(*compose(events))
+        if str(position) != (store.state(POSITION) or "0"):
+            with store.transaction():
+                store.set_state(POSITION, str(position))
 
-    position = {
-        "pool": identifier,
-        "sequence": stored[-1].sequence,
-        "sent_at": now if events else saved["sent_at"],
-    }
-    install_bytes(directory / FILENAME, json.dumps(position).encode(), 0o640)
-    return {"status": "ready", "events_sent": len(events)}
+    return len(findings)

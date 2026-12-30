@@ -16,6 +16,8 @@
 !incidents/**
 !monitor/
 !monitor/**
+!legacy_monitor/
+!legacy_monitor/**
 !investigator/
 !investigator/**
 !tool_boundary/

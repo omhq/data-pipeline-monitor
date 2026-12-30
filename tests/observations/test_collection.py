@@ -12,8 +12,8 @@ from collector.definition import feeds, plan, resolve_sources, validate
 from collector.execution import CollectionError
 from collector.poll import poll
 from collector.registered import CONNECTORS
-from monitor import pool
-from monitor.log_rules.consumer import consume
+from legacy_monitor import pool
+from legacy_monitor.log_rules.consumer import consume
 from observations import store
 from observations.models import Event, Page
 from observations.query import event_presence
@@ -244,7 +244,7 @@ class SharedCollectionTests(unittest.TestCase):
         )
         self.collect()
         with patch(
-            "monitor.log_rules.consumer.Matcher",
+            "legacy_monitor.log_rules.consumer.Matcher",
             side_effect=RuntimeError("bad consumer"),
         ):
             failed = consume(
