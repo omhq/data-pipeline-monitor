@@ -38,7 +38,8 @@ On EC2, set `alert_email` in `infra/monitor/terraform.tfvars`, apply the plan, a
 confirm the email from AWS. You get an email when:
 
 - a pipeline has a bad event, or recovers from one. The first comes right away. After
-  that you get at most one an hour, with everything new in it.
+  that you get at most one an hour, with everything new in it. Repeats share one line,
+  and anything that recovered is marked FIXED.
 - the monitor stops, or can't do its job.
 - the server is down, or a backup fails.
 
