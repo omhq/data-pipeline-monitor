@@ -69,8 +69,7 @@ resource "aws_lambda_function" "producer" {
   memory_size      = 128
   environment {
     variables = {
-      EVIDENCE_BUCKET     = aws_s3_bucket.evidence.id
-      FAILURE_PROBABILITY = tostring(var.failure_probability)
+      EVIDENCE_BUCKET = aws_s3_bucket.evidence.id
     }
   }
   depends_on = [aws_iam_role_policy.producer, aws_cloudwatch_log_group.producer]

@@ -46,8 +46,8 @@ variable "ssh_cidr" {
   type        = string
 
   validation {
-    condition     = can(cidrnetmask(var.ssh_cidr)) && try(tonumber(split("/", var.ssh_cidr)[1]) >= 24, false)
-    error_message = "Supply an IPv4 CIDR with prefix /24 or narrower; normally use your IP/32."
+    condition     = var.ssh_cidr == "0.0.0.0/0" || can(cidrnetmask(var.ssh_cidr)) && try(tonumber(split("/", var.ssh_cidr)[1]) >= 24, false)
+    error_message = "Supply an IPv4 CIDR with prefix /24 or narrower; normally use your IP/32. Use 0.0.0.0/0 only for a short test."
   }
 }
 

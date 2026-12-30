@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from monitor import alerts, pool
-from monitor.pool import Level
+from monitor.pool import Level, MonitorEvent
 from tests.monitor.test_pool import EVENT
 
 NOW = 1_800_000_000
@@ -51,8 +51,8 @@ class AlertTests(unittest.TestCase):
         self.add("fixed", "good", recovered=True)
         self.assertEqual(self.send(), 2)
         self.assertIn("1 problem in", self.sent[0][0])
-        self.assertIn("BAD  summary of broken", self.sent[0][1])
-        self.assertIn("RECOVERED  summary of fixed", self.sent[0][1])
+        self.assertIn("BAD  log: summary of broken (once, at", self.sent[0][1])
+        self.assertIn("FIXED  log: summary of fixed", self.sent[0][1])
         self.assertNotIn("summary of odd", self.sent[0][1])
         self.assertEqual(self.send(NOW + alerts.INTERVAL_SECONDS), 0)
 
@@ -75,6 +75,49 @@ class AlertTests(unittest.TestCase):
             alerts.send(self.directory, fail, NOW)
 
         self.assertEqual(self.send(), 1)
+
+    def test_repeats_share_one_line_and_fixed_deliveries_are_not_bad(
+        self,
+    ) -> None:
+        def delivery(
+            minute: int, outcome: str, level: Level = "bad"
+        ) -> MonitorEvent:
+            occurrence = f"2026-12-30T16:{minute:02}:00Z"
+            return replace(
+                EVENT,
+                identifier=f"{minute}-{level}",
+                level=level,
+                subject="orders_pipeline",
+                summary=f"orders_pipeline orders for {occurrence}: {outcome}",
+                details={
+                    "recovered": level == "good",
+                    "result": {
+                        "check_id": str(minute),
+                        "expectation_id": "orders",
+                        "occurrence": occurrence,
+                        "scheduled_at": 1798646400 + minute * 60,
+                    },
+                },
+            )
+
+        subject, message = alerts.compose(
+            [
+                delivery(1, "found 5 rows"),
+                delivery(6, "evidence is missing"),
+                delivery(11, "found 5 rows"),
+                delivery(6, "as expected", "good"),
+            ]
+        )
+        self.assertIn("1 problem in orders_pipeline", subject)
+        self.assertEqual(
+            message.splitlines()[1:3],
+            [
+                "  BAD  orders: found 5 rows "
+                "(2 times, last at 2026-12-30 16:11 UTC)",
+                "  FIXED  orders: arrived late or was corrected "
+                "(once, at 2026-12-30 16:06 UTC)",
+            ],
+        )
 
     def test_long_lists_are_shortened(self) -> None:
         for number in range(alerts.MAX_LINES + 3):

@@ -5,9 +5,10 @@ logs:
     connector: cloudwatch_logs
     region: us-east-1
     location: /aws/lambda/mock-s3-sqs-lambda-loader
+    poll_interval: 1m
 
 pipelines:
-  mock_s3_sqs_lambda:
+  mock_orders:
     # A file is due every minute, on the minute.
     schedule:
       kind: interval
@@ -20,9 +21,45 @@ pipelines:
     grace_period: 5m
 
     expect:
-      output_arrived:
+      # The orders file has the right number of rows, and the right values.
+      orders:
         folder: pipeline_output
         file: "{delivery_id}.json"
+        rows:
+          at_least: 10
+          usual:
+            between: [15, 25]
+        fields:
+          record_id: whole_number
+          customer_id: text
+          region: text
+          ordered_at: timestamp
+          paid: boolean
+          amount: number
+          email:
+            type: text
+            allow_bad: 10%
+          archive:
+            type: boolean
+            optional: true
+
+      # The CSV summary always has one row for each region.
+      summary:
+        folder: pipeline_output
+        file: "summaries/{delivery_id}.csv"
+        rows:
+          equals: 3
+        fields:
+          region: text
+          orders: whole_number
+          amount: number
+
+      # The loader says in its log that it wrote the file.
+      load_logged:
+        log: loader_logs
+        delivery_field: run_id
+        field: event
+        equals: output_written
 
     problems:
       load_failed:
@@ -32,6 +69,13 @@ pipelines:
           all:
             - regex: '"pipeline"\s*:\s*"synthetic-loader"'
             - regex: '"status"\s*:\s*"failed"'
+
+      negative_amount:
+        log: loader_logs
+        severity: warning
+        match:
+          any:
+            - contains: suspicious_amount
 
     related_files:
       input:

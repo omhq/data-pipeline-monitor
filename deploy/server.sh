@@ -72,7 +72,11 @@ deploy() {
         docker login --username AWS --password-stdin "${repository%%/*}"
     docker push "$image"
 
-    tar -C "$staged" -czf - access.yaml pipelines.yaml |
+    # A new server is still installing Docker for its first minute.
+    server cloud-init status --wait > /dev/null ||
+        fail 'The server did not finish setting up. Try make server-ssh.'
+
+    tar --no-xattrs -C "$staged" -czf - access.yaml pipelines.yaml |
         server "rm -rf /srv/$name/next && mkdir -p /srv/$name/next && tar --no-same-owner -xzf - -C /srv/$name/next"
     server bash -s -- "$image" "$region" < "$root/deploy/activate.sh"
 }

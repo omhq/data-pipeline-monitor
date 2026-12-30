@@ -128,6 +128,13 @@ def process_batch(
     return {"batchItemFailures": failures}
 
 
+def is_archived(payload: ObjectPayload) -> bool:
+    """An archived file is listed in S3 but cannot be opened."""
+    return isinstance(payload, list) and any(
+        record.get("archive") is True for record in payload
+    )
+
+
 def handler(
     event: object, context: LambdaContext | None
 ) -> dict[str, list[dict[str, str]]]:
@@ -145,11 +152,18 @@ def handler(
             return body.read(MAX_INPUT_BYTES + 1)
 
     def put_object(key: str, payload: ObjectPayload) -> None:
+        text = isinstance(payload, str)
+        body = (
+            payload
+            if text
+            else json.dumps(payload, sort_keys=True, allow_nan=False)
+        )
         client.put_object(
             Bucket=bucket,
             Key=key,
-            Body=json.dumps(payload, sort_keys=True, allow_nan=False).encode(),
-            ContentType="application/json",
+            Body=body.encode(),
+            ContentType="text/csv" if text else "application/json",
+            StorageClass="GLACIER" if is_archived(payload) else "STANDARD",
         )
 
     return process_batch(

@@ -62,7 +62,8 @@ class ProcessorTests(unittest.TestCase):
         output = fixture.objects[f"output/{produced['run_id']}.json"]
 
         self.assertEqual(
-            [row["amount_doubled"] for row in output], [20, 40, 60, 80, 100]
+            [row["amount_doubled"] for row in output],
+            list(range(20, 401, 20)),
         )
         self.assertEqual(fixture.objects[produced["input_key"]], original)
         self.assertEqual(fixture.reads, [(produced["input_key"], ETAG)])
@@ -362,7 +363,7 @@ class ProcessorTests(unittest.TestCase):
             Bucket=BUCKET, Key=produced["input_key"], IfMatch=f'"{ETAG}"'
         )
         self.assertTrue(body.closed)
-        self.assertEqual(client.put_object.call_count, 2)
+        self.assertEqual(client.put_object.call_count, 3)
 
 
 if __name__ == "__main__":

@@ -35,14 +35,3 @@ variable "pipeline_schedule_enabled" {
   type        = bool
   default     = false
 }
-
-variable "failure_probability" {
-  description = "Probability of a deterministic malformed-input failure per scheduled run."
-  type        = number
-  default     = 0.2
-
-  validation {
-    condition     = var.failure_probability >= 0 && var.failure_probability <= 1
-    error_message = "Use a probability between zero and one."
-  }
-}
