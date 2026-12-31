@@ -42,8 +42,8 @@ def parser() -> argparse.ArgumentParser:
         "--current", action="store_true", help="Leave out what was fixed"
     )
 
-    add("nodes", "List every kind of source and connection")
-    sample = add("sample", "Read a few records from the source on stdin")
+    add("readers", "List the ways to read, and the connectors")
+    sample = add("sample", "Read a few records from the node on stdin")
     sample.add_argument("--last", default="1h")
     sample.add_argument("--limit", type=int, default=5)
 
@@ -114,14 +114,14 @@ def answer(args: argparse.Namespace) -> Any:
             current=args.current,
         )
 
-    workbench = Workbench(load_access(CONFIGURATION).connections)
+    workbench = Workbench(load_access(CONFIGURATION).approved)
 
     if args.command == "access":
         return {
             "access": "valid",
-            "connections": workbench.connections.describe(),
+            **workbench.approved.describe(),
         }
-    if args.command == "nodes":
+    if args.command == "readers":
         return workbench.describe()
     if args.command == "sample":
         return workbench.sample(

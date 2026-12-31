@@ -3,13 +3,13 @@ import unittest
 from typing import Any
 from unittest.mock import patch
 
+from connectors.approved import Approved
+from connectors.errors import ReadError
 from engine.records import Record
-from nodes.connections import Connections
-from nodes.errors import NodeError
-from nodes.registry import create_nodes
+from nodes.node import create_nodes
 from observations.configuration import InvalidConfiguration
 
-from .support import AWS, MINUTE, connections, span
+from .support import AWS, MINUTE, approved, span
 from .support_files import FakeFiles
 
 FOLDERS = {**AWS, "folders": ["bucket/out/"]}
@@ -17,17 +17,15 @@ FOLDERS = {**AWS, "folders": ["bucket/out/"]}
 
 class S3FilesTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.found: Connections = connections(aws=FOLDERS)
+        self.found: Approved = approved(aws=FOLDERS)
         self.files = FakeFiles.replace_in(self.found, "aws")
 
     def read(
         self, start_ms: int = 0, end_ms: int = 9 * MINUTE, **settings: Any
     ) -> list[Record]:
         source = {
-            "node": "s3_files",
-            "connection": "aws",
-            "bucket": "bucket",
-            "file": "out/{order}.json",
+            "connector": "aws",
+            "s3_files": "bucket/out/{order}.json",
             **settings,
         }
         node = create_nodes({"files": source}, self.found)["files"]
@@ -48,7 +46,7 @@ class S3FilesTests(unittest.TestCase):
 
     def test_a_place_can_be_a_folder(self) -> None:
         self.files.store("out/monday/a.json", MINUTE)
-        found = self.read(file="out/{day}/{order}.json")
+        found = self.read(s3_files="bucket/out/{day}/{order}.json")
         self.assertEqual(found[0].fields["day"], "monday")
 
     def test_a_replaced_file_is_a_new_record(self) -> None:
@@ -79,7 +77,7 @@ class S3FilesTests(unittest.TestCase):
     def test_a_large_file_is_not_opened(self) -> None:
         self.files.store("out/a.json", MINUTE, "[1]")
 
-        with patch("nodes.files.MAX_BYTES", 2):
+        with patch("readers.files.MAX_BYTES", 2):
             found = self.read(open="json")
 
         self.assertEqual(found[0].fields["unopened"], "too_large")
@@ -96,7 +94,7 @@ class S3FilesTests(unittest.TestCase):
 
         with (
             patch.object(self.files, "list_page", replaced),
-            self.assertRaises(NodeError),
+            self.assertRaises(ReadError),
         ):
             self.read(open="json")
 
@@ -104,16 +102,17 @@ class S3FilesTests(unittest.TestCase):
         for page in ({"Contents": []}, {"IsTruncated": True}):
             with (
                 patch.object(self.files, "list_page", return_value=page),
-                self.assertRaises(NodeError),
+                self.assertRaises(ReadError),
             ):
                 self.read()
 
     def test_unusable_settings_are_explained(self) -> None:
         for change, message in (
-            ({"bucket": "other"}, "allows bucket/out/"),
-            ({"file": "secret/{a}.json"}, "allows bucket/out/"),
-            ({"file": "out/{key}.json"}, "another name than key"),
-            ({"file": "out/{a}/{a}"}, "another name than a"),
+            ({"s3_files": "other/out/{a}"}, "allows bucket/out/"),
+            ({"s3_files": "{a}"}, "Start with the bucket"),
+            ({"s3_files": "bucket/secret/{a}.json"}, "allows bucket/out/"),
+            ({"s3_files": "bucket/out/{key}.json"}, "another name than key"),
+            ({"s3_files": "bucket/out/{a}/{a}"}, "another name than a"),
             ({"open": "xml"}, "Use one of json"),
             ({"columns": {"id": "text"}}, "columns needs open"),
             ({"open": "csv", "columns": {"id": "txt"}}, "id: .*these types"),
@@ -125,15 +124,15 @@ class S3FilesTests(unittest.TestCase):
                 self.read(**change)
 
         with self.assertRaisesRegex(InvalidConfiguration, "my-bucket/output/"):
-            connections(aws={**AWS, "folders": ["bucket/out"]})
+            approved(aws={**AWS, "folders": ["bucket/out"]})
 
 
 class SafeNameTests(unittest.TestCase):
     def test_the_aws_cli_is_never_given_a_local_file(self) -> None:
-        aws = connections(aws=AWS).connections["aws"]
+        aws = approved(aws=AWS).connectors["aws"]
 
         for value in ("file:///config/aws.json", "fileb://x"):
-            with self.assertRaisesRegex(NodeError, "unsupported_name"):
+            with self.assertRaisesRegex(ReadError, "unsupported_name"):
                 aws.call(
                     "logs",
                     "filter-log-events",

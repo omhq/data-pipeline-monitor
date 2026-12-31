@@ -2,7 +2,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from observations.configuration import (
+from .configuration import (
     InvalidConfiguration,
     duration,
     fields,
@@ -10,6 +10,7 @@ from observations.configuration import (
 )
 
 REQUIRED = object()
+DAY_MS = 86_400_000
 
 
 @dataclass(frozen=True)
@@ -94,3 +95,16 @@ def milliseconds(minimum: int, maximum: int) -> Callable[[object], int]:
         return duration(value, minimum, maximum) * 1000
 
     return read
+
+
+def whole_day(value: object) -> int:
+    """Read a length that divides a day. Zero means that it was left out."""
+    if value == "":
+        return 0
+
+    length = milliseconds(60, 86400)(value)
+
+    if DAY_MS % length:
+        raise InvalidConfiguration("A day must divide evenly by this")
+
+    return length

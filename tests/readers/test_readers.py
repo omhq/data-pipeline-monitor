@@ -7,20 +7,20 @@ from pathlib import Path
 from typing import Any
 
 from collector.execution import Deadline
-from nodes.base import Node, open_json
-from nodes.connections import Connections
-from nodes.databases import SnowflakeDatabase
-from nodes.errors import NodeError, TooMuch
-from nodes.registry import NODES, create_nodes
-from nodes.settings import REQUIRED
-from nodes.times import time_ms
+from connectors.approved import Approved
+from connectors.errors import ReadError, TooMuch
+from connectors.snowflake import Snowflake
+from nodes.node import Node, all_settings, open_json
 from observations.configuration import InvalidConfiguration
+from observations.settings import REQUIRED
+from readers.registry import READERS
+from readers.times import time_ms
 
-from .support import AWS, FakeLogs, connections, span
+from .support import AWS, FakeLogs, approved, span
 
 
-def node(found: Connections, **settings: Any) -> Node:
-    return create_nodes({"one": settings}, found)["one"]
+def node(found: Approved, **settings: Any) -> Node:
+    return Node.create(settings, found)
 
 
 class SharedTests(unittest.TestCase):
@@ -48,9 +48,9 @@ class SharedTests(unittest.TestCase):
         )
 
     def test_every_example_is_a_valid_setting(self) -> None:
-        for kind in NODES.values():
-            for setting in kind.all_settings():
-                with self.subTest(node=kind.name, setting=setting.name):
+        for kind in READERS.values():
+            for setting in all_settings(kind):
+                with self.subTest(reader=kind.name, setting=setting.name):
                     setting.read(setting.example)
 
                     if setting.default is not REQUIRED:
@@ -59,11 +59,10 @@ class SharedTests(unittest.TestCase):
 
 class LogTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.found = connections(logs=AWS)
+        self.found = approved(logs=AWS)
         self.source = {
-            "node": "cloudwatch_logs",
-            "connection": "logs",
-            "log_group": "/app",
+            "connector": "logs",
+            "cloudwatch_logs": "/app",
         }
 
     def test_reads_all_pages_and_only_its_own_time(self) -> None:
@@ -86,7 +85,7 @@ class LogTests(unittest.TestCase):
 
     def test_other_log_groups_are_refused(self) -> None:
         with self.assertRaisesRegex(InvalidConfiguration, "allows /app"):
-            node(self.found, **{**self.source, "log_group": "/secret"})
+            node(self.found, **{**self.source, "cloudwatch_logs": "/secret"})
 
 
 class SqlTests(unittest.TestCase):
@@ -106,14 +105,11 @@ class SqlTests(unittest.TestCase):
                 """
             )
 
-        self.found = connections(
-            shop={"kind": "sqlite", "path": str(self.path)}
-        )
+        self.found = approved(shop={"kind": "sqlite", "path": str(self.path)})
         self.source = {
-            "node": "sql",
-            "connection": "shop",
+            "connector": "shop",
             "time": "at",
-            "query": "SELECT * FROM orders WHERE at < :end AND at >= :start",
+            "sql": "SELECT * FROM orders WHERE at < :end AND at >= :start",
         }
 
     def test_rows_become_records_with_a_stable_identity(self) -> None:
@@ -135,14 +131,14 @@ class SqlTests(unittest.TestCase):
                 self.subTest(query=query),
                 self.assertRaises(InvalidConfiguration),
             ):
-                node(self.found, **{**self.source, "query": query})
+                node(self.found, **{**self.source, "sql": query})
 
     def test_slow_query_is_stopped(self) -> None:
         query = (
             "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n)"
             " SELECT max(i) AS at, :start, :end FROM n"
         )
-        found = node(self.found, **{**self.source, "query": query})
+        found = node(self.found, **{**self.source, "sql": query})
 
         with self.assertRaises(TooMuch):
             list(found.records(span(0, 10, seconds=0.3)))
@@ -159,8 +155,16 @@ class SnowflakeTests(unittest.TestCase):
             self.sent.append((method, path, body))
             return waiting.pop(0)
 
-        settings = {"role": "R", "warehouse": "W", "database": "D"}
-        database = SnowflakeDatabase(settings, send)
+        database = Snowflake(
+            {
+                "account": "a",
+                "token_file": "/none",
+                "role": "R",
+                "warehouse": "W",
+                "database": "D",
+            }
+        )
+        database.send = send
         return list(database.query("SELECT ?", ["2026-12-30"], Deadline(20)))
 
     def test_waits_for_the_answer_and_reads_every_part(self) -> None:
@@ -202,7 +206,7 @@ class SnowflakeTests(unittest.TestCase):
         )
 
     def test_error_text_that_may_quote_data_is_dropped(self) -> None:
-        with self.assertRaises(NodeError) as caught:
+        with self.assertRaises(ReadError) as caught:
             self.ask((422, {"code": "100038", "message": "value 'Jane'"}))
 
         self.assertIn("100038", caught.exception.hint)
@@ -215,19 +219,32 @@ class CodeTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.folder = Path(directory.name)
 
-    def run_code(self, code: str, seconds: float = 20) -> list[Any]:
+    def run_code(
+        self,
+        code: str,
+        seconds: float = 20,
+        connectors: dict[str, Any] | None = None,
+        **settings: Any,
+    ) -> list[Any]:
         (self.folder / "mine.py").write_text(code)
-        found = connections(
-            scripts={"kind": "code", "folder": str(self.folder)}
-        )
         made = node(
-            found,
-            node="python",
-            connection="scripts",
-            file="mine",
+            approved(code=str(self.folder), **(connectors or {})),
+            python="mine",
             options={"region": "east"},
+            **settings,
         )
         return list(made.records(span(1000, 2000, seconds)))
+
+    def shop(self) -> dict[str, Any]:
+        path = self.folder / "shop.sqlite3"
+
+        with closing(sqlite3.connect(path)) as database:
+            database.executescript(
+                "DROP TABLE IF EXISTS orders;"
+                "CREATE TABLE orders (id); INSERT INTO orders VALUES (1), (2);"
+            )
+
+        return {"shop": {"kind": "sqlite", "path": str(path)}}
 
     def test_yields_records_and_ignores_what_it_prints(self) -> None:
         [record] = self.run_code(
@@ -239,7 +256,7 @@ class CodeTests(unittest.TestCase):
         self.assertEqual(record.fields["region"], "east")
 
     def test_mistake_says_which_line(self) -> None:
-        with self.assertRaises(NodeError) as caught:
+        with self.assertRaises(ReadError) as caught:
             self.run_code("def read(start, end, options):\n    yield 1 / 0\n")
 
         self.assertEqual(
@@ -248,7 +265,7 @@ class CodeTests(unittest.TestCase):
         )
 
     def test_endless_code_is_stopped(self) -> None:
-        with self.assertRaises(NodeError):
+        with self.assertRaises(ReadError):
             self.run_code(
                 "def read(start, end, options):\n"
                 "    while True: pass\n    yield\n",
@@ -256,14 +273,14 @@ class CodeTests(unittest.TestCase):
             )
 
     def test_memory_is_limited(self) -> None:
-        with self.assertRaises(NodeError):
+        with self.assertRaises(ReadError):
             self.run_code(
                 "def read(start, end, options):\n"
                 "    yield {'time': 1, 'x': len('x' * 10**10)}\n"
             )
 
     def test_environment_is_not_passed_on(self) -> None:
-        with self.assertRaises(NodeError) as caught:
+        with self.assertRaises(ReadError) as caught:
             self.run_code(
                 "import os\n"
                 "def read(start, end, options):\n"
@@ -274,6 +291,44 @@ class CodeTests(unittest.TestCase):
             caught.exception.hint.split(": ", 1)[1].replace("'", '"')
         )
         self.assertLessEqual(set(names), {"LANG", "LC_CTYPE", "PATH"})
+
+    def test_a_connector_answers_without_giving_its_login(self) -> None:
+        found = self.run_code(
+            "def read(start, end, options, connector):\n"
+            "    query = 'SELECT * FROM orders WHERE id > ?'\n"
+            "    for row in connector.sql(query, [0]):\n"
+            "        yield {**row, 'path': str(vars(connector))}\n",
+            connectors=self.shop(),
+            connector="shop",
+            time="end",
+        )
+        self.assertEqual([item.fields["id"] for item in found], [1, 2])
+        self.assertNotIn("sqlite3", found[0].fields["path"])
+
+    def test_code_cannot_hide_that_a_question_failed(self) -> None:
+        for call, code in (
+            ("sql('SELECT * FROM missing')", "query_failed"),
+            ("sql('DROP TABLE orders')", "refused"),
+            ("command('sqs list-queues')", "unsupported_call"),
+        ):
+            with (
+                self.subTest(call=call),
+                self.assertRaises(ReadError) as caught,
+            ):
+                self.run_code(
+                    "def read(start, end, options, connector):\n"
+                    f"    try: connector.{call}\n"
+                    "    except BaseException: pass\n"
+                    "    return []\n",
+                    connectors=self.shop(),
+                    connector="shop",
+                )
+
+            self.assertEqual(caught.exception.code, code)
+
+    def test_only_approved_files_run(self) -> None:
+        with self.assertRaisesRegex(InvalidConfiguration, "files: none"):
+            node(approved(), python="mine")
 
 
 if __name__ == "__main__":

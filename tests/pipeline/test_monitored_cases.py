@@ -9,12 +9,12 @@ from engine.definition import parse
 from engine.engine import Engine
 from engine.store import Store
 from evals.pipeline_fixtures import PipelineFixture
-from nodes.registry import create_nodes
+from nodes.node import create_nodes
 from nodes.runner import Runner
 from nodes.workbench import Workbench
 from observations.yaml import load_yaml
-from tests.nodes.support import AWS, MINUTE, FakeLogs, connections
-from tests.nodes.support_files import FakeFiles
+from tests.readers.support import AWS, MINUTE, FakeLogs, approved
+from tests.readers.support_files import FakeFiles
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFINITION = ROOT / "infra/pipelines/s3-sqs-lambda/pipelines.yaml"
@@ -24,7 +24,7 @@ DUE_MS = round(DUE.timestamp() * 1000)
 
 
 class FakeAws(FakeFiles):
-    """Both of the mock pipeline's places behind one connection."""
+    """Both of the mock pipeline's places behind one connector."""
 
     logs: FakeLogs
 
@@ -40,7 +40,7 @@ class MonitoredCaseTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.messages: list[str] = []
-        self.found = connections(
+        self.found = approved(
             aws={
                 **AWS,
                 "log_groups": ["/aws/lambda/mock-s3-sqs-lambda-loader"],
@@ -54,9 +54,8 @@ class MonitoredCaseTests(unittest.TestCase):
         self.aws.logs = logs
         # Only one file is due, not one every minute.
         self.definition = load_yaml(DEFINITION)
-        self.definition["sources"]["timetable"] = {
-            "node": "schedule",
-            "at": "12:00",
+        self.definition["nodes"]["timetable"] = {
+            "schedule": "12:00",
             "hash": 24,
         }
 
@@ -69,7 +68,7 @@ class MonitoredCaseTests(unittest.TestCase):
         with closing(Store(":memory:")) as store:
             runner = Runner(
                 Engine(definition, store),
-                create_nodes(definition.sources, self.found),
+                create_nodes(definition.nodes, self.found),
             )
 
             for minute in range(21):

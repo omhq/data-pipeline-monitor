@@ -9,18 +9,18 @@ from typing import Any
 from .graph import BY_ID, Hop, LinkEnd
 from .records import LEVELS, Finding, Level
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS happenings (
     pipeline TEXT NOT NULL,
     kind TEXT NOT NULL,
     thing TEXT NOT NULL,
     event TEXT NOT NULL,
-    source TEXT NOT NULL,
+    node TEXT NOT NULL,
     record TEXT NOT NULL,
     time_ms INTEGER NOT NULL,
     kept TEXT NOT NULL,
-    PRIMARY KEY (pipeline, kind, thing, event, source, record)
+    PRIMARY KEY (pipeline, kind, thing, event, node, record)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS happenings_time ON happenings(time_ms);
 CREATE TABLE IF NOT EXISTS names (
@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS links (
 CREATE INDEX IF NOT EXISTS links_to
     ON links(pipeline, link, to_by, to_value);
 CREATE TABLE IF NOT EXISTS progress (
-    source TEXT PRIMARY KEY,
+    node TEXT PRIMARY KEY,
     complete_through_ms INTEGER NOT NULL
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS pending (
@@ -87,7 +87,7 @@ class Happening:
     """An event that happened to a thing, with the values it kept."""
 
     event: str
-    source: str
+    node: str
     record: str
     time_ms: int
     kept: Mapping[str, Any]
@@ -160,7 +160,7 @@ class Store:
                 kind,
                 thing,
                 item.event,
-                item.source,
+                item.node,
                 item.record,
                 item.time_ms,
                 json.dumps(dict(item.kept)),
@@ -173,13 +173,13 @@ class Store:
         wanted = sorted(events)
         marks = ", ".join("?" for _ in wanted)
         return [
-            Happening(event, source, record, time_ms, json.loads(kept))
-            for event, source, record, time_ms, kept in self.database.execute(
+            Happening(event, node, record, time_ms, json.loads(kept))
+            for event, node, record, time_ms, kept in self.database.execute(
                 f"""
-                SELECT event, source, record, time_ms, kept FROM happenings
+                SELECT event, node, record, time_ms, kept FROM happenings
                 WHERE pipeline = ? AND kind = ? AND thing = ?
                     AND event IN ({marks})
-                ORDER BY time_ms, source, record
+                ORDER BY time_ms, node, record
                 """,
                 (pipeline, kind, thing, *wanted),
             )
@@ -234,16 +234,16 @@ class Store:
     def links(self, pipeline: str) -> PipelineLinks:
         return PipelineLinks(self.database, pipeline)
 
-    # How far each source has been read
+    # How far each node has been read
 
-    def move_progress(self, source: str, time_ms: int) -> None:
+    def move_progress(self, node: str, time_ms: int) -> None:
         self.database.execute(
             """
             INSERT INTO progress VALUES (?, ?)
             ON CONFLICT DO UPDATE SET complete_through_ms =
                 MAX(complete_through_ms, excluded.complete_through_ms)
             """,
-            (source, time_ms),
+            (node, time_ms),
         )
 
     def progress(self) -> dict[str, int]:

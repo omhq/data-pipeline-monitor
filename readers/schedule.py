@@ -1,18 +1,25 @@
 import hashlib
 import re
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as time_of_day
 from zoneinfo import ZoneInfo
 
 from engine.records import Record
 from observations.configuration import InvalidConfiguration
+from observations.settings import (
+    DAY_MS,
+    Setting,
+    text,
+    text_or_empty,
+    texts,
+    whole_day,
+)
 
-from .base import Node, Span
-from .settings import Setting, milliseconds, text, text_or_empty, texts
+from .base import Reader, Span
 from .times import iso
 
-DAY_MS = 86_400_000
 DAYS = (
     "monday",
     "tuesday",
@@ -42,28 +49,30 @@ def days(value: object) -> tuple[str, ...]:
     return listed
 
 
-def times_of_day(value: object) -> tuple[time_of_day, ...]:
+@dataclass(frozen=True)
+class Due:
+    """When something is due: again and again, or at times of day."""
+
+    repeat_ms: int = 0
+    at: tuple[time_of_day, ...] = ()
+
+
+def due_times(value: object) -> Due:
+    if type(value) is str and re.fullmatch(r"[0-9]+[smh]", value):
+        return Due(repeat_ms=whole_day(value))
+
     listed = texts([value] if type(value) is str else value)
 
-    if not all(
+    if not listed or not all(
         re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", item) for item in listed
     ):
-        raise InvalidConfiguration('Use times such as "09:00", in quotes')
+        raise InvalidConfiguration(
+            'Use how often, such as 15m, or times such as "09:00", in quotes'
+        )
 
-    return tuple(time_of_day.fromisoformat(item) for item in sorted(listed))
-
-
-def whole_day(value: object) -> int:
-    """Read how often something repeats. Zero means that it was left out."""
-    if value == "":
-        return 0
-
-    length = milliseconds(60, 86400)(value)
-
-    if DAY_MS % length:
-        raise InvalidConfiguration("A day must divide evenly by this")
-
-    return length
+    return Due(
+        at=tuple(time_of_day.fromisoformat(item) for item in sorted(listed))
+    )
 
 
 def hash_length(value: object) -> int:
@@ -73,7 +82,7 @@ def hash_length(value: object) -> int:
     return value
 
 
-class Schedule(Node):
+class Schedule(Reader):
     """Times when something is due.
 
     Without this, nothing could notice that no file came at all.
@@ -83,25 +92,15 @@ class Schedule(Node):
     purpose = (
         "Say when something is due, so that you notice when nothing comes. "
         "Each due time becomes a record with name, date, and time. It reads "
-        "nothing and needs no connection."
+        "nothing and needs no connector."
     )
-    connection_type = None
+    main = Setting(
+        "schedule",
+        "How often, counted from midnight UTC, or a list of times of day.",
+        due_times,
+        ["09:00"],
+    )
     settings = (
-        Setting(
-            "repeat",
-            "Due again after this long, counted from midnight UTC. Use this "
-            "or at.",
-            whole_day,
-            "15m",
-            "",
-        ),
-        Setting(
-            "at",
-            "Due at these times of day. Use this or repeat.",
-            times_of_day,
-            ["09:00"],
-            (),
-        ),
         Setting(
             "days",
             "Only on these days.",
@@ -131,10 +130,6 @@ class Schedule(Node):
     # A due time is known exactly, so there is nothing to wait for.
     delay = "0s"
 
-    def prepare(self) -> None:
-        if bool(self.setting["repeat"]) == bool(self.setting["at"]):
-            raise InvalidConfiguration("Use either repeat or at")
-
     def read(self, span: Span) -> Iterator[Record]:
         for moment_ms in self.due(span):
             span.deadline.remaining()
@@ -154,7 +149,7 @@ class Schedule(Node):
                 )
 
     def due(self, span: Span) -> Iterator[int]:
-        repeat = self.setting["repeat"]
+        repeat = self.setting["schedule"].repeat_ms
 
         if repeat:
             first = -(-span.start_ms // repeat) * repeat
@@ -168,7 +163,7 @@ class Schedule(Node):
         for number in range(first, last + 1):
             day = date(1970, 1, 1) + timedelta(days=number)
 
-            for at in self.setting["at"]:
+            for at in self.setting["schedule"].at:
                 local = datetime.combine(day, at, self.setting["timezone"])
                 yield round(local.timestamp() * 1000)
 

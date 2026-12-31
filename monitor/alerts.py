@@ -5,8 +5,8 @@ from pathlib import Path
 
 from engine.records import Finding
 from engine.store import Store
-from nodes.times import iso
 from observations.files import install_bytes
+from readers.times import iso
 
 FILENAME = "alerts.json"
 POSITION = "alerted_through"

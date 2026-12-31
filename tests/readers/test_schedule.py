@@ -3,8 +3,8 @@ import unittest
 from datetime import UTC, datetime
 from typing import Any
 
-from nodes.connections import Connections
-from nodes.registry import create_nodes
+from connectors.approved import Approved
+from nodes.node import create_nodes
 from observations.configuration import InvalidConfiguration
 
 from .support import span
@@ -15,9 +15,11 @@ def at(text: str) -> int:
     return round(moment.timestamp() * 1000)
 
 
-def due(start: str, end: str, **settings: Any) -> list[dict[str, Any]]:
-    source = {"node": "schedule", **settings}
-    node = create_nodes({"due": source}, Connections({}))["due"]
+def due(
+    start: str, end: str, schedule: object, **settings: Any
+) -> list[dict[str, Any]]:
+    source = {"schedule": schedule, **settings}
+    node = create_nodes({"due": source}, Approved({}))["due"]
     return [
         dict(item.fields) for item in node.records(span(at(start), at(end)))
     ]
@@ -25,12 +27,12 @@ def due(start: str, end: str, **settings: Any) -> list[dict[str, Any]]:
 
 class ScheduleTests(unittest.TestCase):
     def test_repeats_from_midnight(self) -> None:
-        found = due("2026-01-01T00:01", "2026-01-01T00:30", repeat="15m")
+        found = due("2026-01-01T00:01", "2026-01-01T00:30", schedule="15m")
         self.assertEqual(
             [item["name"] for item in found], ["2026-01-01T00:15:00Z"]
         )
         # The end belongs to the next read.
-        found = due("2026-01-01T00:30", "2026-01-01T00:45", repeat="15m")
+        found = due("2026-01-01T00:30", "2026-01-01T00:45", schedule="15m")
         self.assertEqual(
             [item["name"] for item in found], ["2026-01-01T00:30:00Z"]
         )
@@ -39,7 +41,7 @@ class ScheduleTests(unittest.TestCase):
         found = due(
             "2026-03-27T00:00",
             "2026-03-31T00:00",
-            at="09:00",
+            schedule="09:00",
             timezone="Europe/London",
             days=["friday", "sunday", "monday"],
             format="orders-%Y%m%d",
@@ -57,7 +59,7 @@ class ScheduleTests(unittest.TestCase):
         found = due(
             "2026-01-01T00:00",
             "2026-01-02T00:00",
-            at=["08:00", "20:00"],
+            schedule=["08:00", "20:00"],
             timezone="Asia/Tokyo",
         )
         self.assertEqual(
@@ -70,26 +72,29 @@ class ScheduleTests(unittest.TestCase):
 
     def test_the_name_can_be_a_hash(self) -> None:
         found = due(
-            "2026-01-01T00:00", "2026-01-01T00:01", repeat="1m", hash=24
+            "2026-01-01T00:00", "2026-01-01T00:01", schedule="1m", hash=24
         )
         wanted = hashlib.sha256(b"2026-01-01T00:00:00Z").hexdigest()[:24]
         self.assertEqual(found[0]["name"], wanted)
 
     def test_unusable_settings_are_explained(self) -> None:
         for change, message in (
-            ({}, "either repeat or at"),
-            ({"repeat": "1h", "at": "09:00"}, "either repeat or at"),
-            ({"repeat": "7m"}, "divide evenly"),
-            ({"at": "9am"}, "in quotes"),
-            ({"at": "09:00", "timezone": "Mars"}, "time zone such as"),
-            ({"at": "09:00", "days": ["funday"]}, "Use a list of monday"),
-            ({"repeat": "1h", "connection": "aws"}, "needs no connection"),
+            ({"schedule": "7m"}, "divide evenly"),
+            ({"schedule": "9am"}, "in quotes"),
+            ({"schedule": []}, "in quotes"),
+            ({"timezone": "Mars"}, "time zone such as"),
+            ({"days": ["funday"]}, "Use a list of monday"),
+            ({"connector": "aws"}, "needs no connector"),
         ):
             with (
                 self.subTest(change=change),
                 self.assertRaisesRegex(InvalidConfiguration, message),
             ):
-                due("2026-01-01T00:00", "2026-01-02T00:00", **change)
+                due(
+                    "2026-01-01T00:00",
+                    "2026-01-02T00:00",
+                    **{"schedule": "09:00", **change},
+                )
 
 
 if __name__ == "__main__":

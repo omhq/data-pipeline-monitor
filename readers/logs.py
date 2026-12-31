@@ -2,18 +2,19 @@ import json
 from collections.abc import Iterator
 from typing import Any
 
+from connectors.approved import Approved
+from connectors.aws import Aws
+from connectors.errors import ReadError, TooMuch
 from engine.records import Record
 from observations.configuration import InvalidConfiguration
+from observations.settings import Setting, text, text_or_empty
 
-from .base import Node, Span
-from .connections import Aws
-from .errors import NodeError, TooMuch
-from .settings import Setting, text, text_or_empty
+from .base import Reader, Span
 
 PAGE_EVENTS = 1000
 
 
-class CloudWatchLogs(Node):
+class CloudWatchLogs(Reader):
     """Log lines. A line that holds JSON becomes its fields."""
 
     name = "cloudwatch_logs"
@@ -21,9 +22,11 @@ class CloudWatchLogs(Node):
         "Read an AWS CloudWatch log group. A JSON line becomes fields. Any "
         "other line becomes one field called message."
     )
-    connection_type = Aws
+    connector_type = Aws
+    main = Setting(
+        "cloudwatch_logs", "The log group to read.", text, "/app/worker"
+    )
     settings = (
-        Setting("log_group", "The log group to read.", text, "/app/worker"),
         Setting(
             "filter",
             "A CloudWatch filter pattern, to read only some lines.",
@@ -34,13 +37,13 @@ class CloudWatchLogs(Node):
     )
     delay = "2m"
 
-    def prepare(self) -> None:
-        assert isinstance(self.connection, Aws)
-        allowed = self.connection.setting["log_groups"]
+    def prepare(self, approved: Approved) -> None:
+        assert isinstance(self.connector, Aws)
+        allowed = self.connector.setting["log_groups"]
 
-        if self.setting["log_group"] not in allowed:
+        if self.setting["cloudwatch_logs"] not in allowed:
             raise InvalidConfiguration(
-                f"This connection allows {', '.join(allowed) or 'no'} "
+                f"This connector allows {', '.join(allowed) or 'no'} "
                 "log groups"
             )
 
@@ -67,14 +70,14 @@ class CloudWatchLogs(Node):
             if following is None:
                 return
             if following == token:
-                raise NodeError("invalid_aws_response")
+                raise ReadError("invalid_aws_response")
 
             token = following
 
     def page(self, span: Span, size: int, token: str | None) -> dict[str, Any]:
-        assert isinstance(self.connection, Aws)
+        assert isinstance(self.connector, Aws)
         arguments = [
-            f"--log-group-name={self.setting['log_group']}",
+            f"--log-group-name={self.setting['cloudwatch_logs']}",
             f"--start-time={span.start_ms}",
             f"--end-time={span.end_ms}",
             f"--limit={size}",
@@ -85,7 +88,7 @@ class CloudWatchLogs(Node):
         if token is not None:
             arguments.append(f"--next-token={token}")
 
-        return self.connection.call(
+        return self.connector.call(
             "logs", "filter-log-events", arguments, span.deadline
         )
 
@@ -96,7 +99,7 @@ def record_of(event: dict[str, Any]) -> Record:
         moment = event["timestamp"]
         message = event["message"]
     except KeyError:
-        raise NodeError("invalid_aws_response") from None
+        raise ReadError("invalid_aws_response") from None
 
     try:
         found = json.loads(message)

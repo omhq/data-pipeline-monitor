@@ -2,10 +2,10 @@ import json
 from typing import Any
 
 from collector.execution import Deadline
-from nodes.base import Span
-from nodes.connections import Aws, Connections
-from nodes.errors import TooMuch
-from nodes.registry import CONNECTIONS
+from connectors.approved import Approved
+from connectors.aws import Aws
+from connectors.errors import TooMuch
+from readers.base import Span
 
 MINUTE = 60_000
 
@@ -14,8 +14,12 @@ def span(start_ms: int, end_ms: int, seconds: float = 20) -> Span:
     return Span(start_ms, end_ms, Deadline(seconds))
 
 
-def connections(**items: dict[str, Any]) -> Connections:
-    return Connections.parse({"version": 1, "connections": items}, CONNECTIONS)
+def approved(code: str | None = None, **items: dict[str, Any]) -> Approved:
+    return Approved.parse(items, code)
+
+
+def replace(found: Approved, name: str, fake: Aws) -> None:
+    found.connectors = {**found.connectors, name: fake}
 
 
 AWS = {
@@ -36,14 +40,14 @@ class FakeLogs(Aws):
 
     @classmethod
     def replace_in(
-        cls, found: Connections, name: str, lines: list[tuple[int, Any]]
+        cls, found: Approved, name: str, lines: list[tuple[int, Any]]
     ) -> FakeLogs:
-        fake = cls(found.connections[name].setting)
+        fake = cls(found.connectors[name].setting)
         fake.lines = [
             (at, item if type(item) is str else json.dumps(item))
             for at, item in lines
         ]
-        found.connections = {**found.connections, name: fake}
+        replace(found, name, fake)
         return fake
 
     def call(

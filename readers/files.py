@@ -5,15 +5,16 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from connectors.approved import Approved
+from connectors.aws import Aws
+from connectors.errors import ReadError
 from engine.records import Record
 from observations.configuration import InvalidConfiguration, name, within
 from observations.content import inspection, rules
 from observations.content.files import FORMATS, MAX_BYTES
+from observations.settings import Setting, anything_named, choice, text
 
-from .base import Node, Span
-from .connections import Aws
-from .errors import NodeError
-from .settings import Setting, anything_named, choice, text
+from .base import Reader, Span
 from .times import iso_time_ms
 
 PAGE_FILES = 1000
@@ -47,7 +48,7 @@ class FileName:
         return None if found is None else found.groupdict()
 
 
-class S3Files(Node):
+class S3Files(Reader):
     """Files in a bucket. A file that is replaced becomes a new record."""
 
     name = "s3_files"
@@ -58,16 +59,15 @@ class S3Files(Node):
         "lists the whole folder, so choose one with thousands of files, not "
         "millions."
     )
-    connection_type = Aws
+    connector_type = Aws
+    main = Setting(
+        "s3_files",
+        "The bucket and the name of the files. A place in braces matches any "
+        "text without a slash, and becomes a field.",
+        text,
+        "my-bucket/orders/{day}/{order_id}.json",
+    )
     settings = (
-        Setting("bucket", "The bucket to look in.", text, "my-bucket"),
-        Setting(
-            "file",
-            "The name of the files. A place in braces matches any text "
-            "without a slash, and becomes a field.",
-            text,
-            "orders/{day}/{order_id}.json",
-        ),
         Setting(
             "open",
             "Open each file as json, json_lines, or csv. This adds rows, and "
@@ -93,15 +93,20 @@ class S3Files(Node):
     )
     every = "1m"
 
-    def prepare(self) -> None:
-        assert isinstance(self.connection, Aws)
-        self.file = FileName(self.setting["file"])
-        place = f"{self.setting['bucket']}/{self.file.start}"
-        allowed = self.connection.setting["folders"]
+    def prepare(self, approved: Approved) -> None:
+        assert isinstance(self.connector, Aws)
+        self.bucket, slash, template = self.setting["s3_files"].partition("/")
+
+        if not slash or "{" in self.bucket:
+            raise InvalidConfiguration("Start with the bucket and a slash")
+
+        self.file = FileName(template)
+        place = f"{self.bucket}/{self.file.start}"
+        allowed = self.connector.setting["folders"]
 
         if not place.startswith(allowed):
             raise InvalidConfiguration(
-                f"This connection allows {', '.join(allowed) or 'no folders'}"
+                f"This connector allows {', '.join(allowed) or 'no folders'}"
             )
 
         columns = self.setting["columns"]
@@ -114,7 +119,7 @@ class S3Files(Node):
                 checked["fields"] = columns
 
             with within("columns"):
-                self.rules = rules.parse(checked, self.setting["file"])
+                self.rules = rules.parse(checked, template)
         elif columns:
             raise InvalidConfiguration("columns needs open")
 
@@ -124,13 +129,13 @@ class S3Files(Node):
                 key, size, etag = item["Key"], item["Size"], item["ETag"]
                 written = item["LastModified"]
             except KeyError:
-                raise NodeError("invalid_aws_response") from None
+                raise ReadError("invalid_aws_response") from None
 
             moment = iso_time_ms(written)
             places = self.file.read(key)
 
             if moment is None:
-                raise NodeError("invalid_aws_response")
+                raise ReadError("invalid_aws_response")
             if places is None or not span.includes(moment):
                 continue
 
@@ -146,9 +151,9 @@ class S3Files(Node):
             )
 
     def list_files(self, span: Span) -> Iterator[dict[str, Any]]:
-        assert isinstance(self.connection, Aws)
+        assert isinstance(self.connector, Aws)
         arguments = [
-            f"--bucket={self.setting['bucket']}",
+            f"--bucket={self.bucket}",
             f"--prefix={self.file.start}",
             f"--max-keys={PAGE_FILES}",
         ]
@@ -159,7 +164,7 @@ class S3Files(Node):
         token = None
 
         while True:
-            page = self.connection.call(
+            page = self.connector.call(
                 "s3api",
                 "list-objects-v2",
                 [
@@ -178,7 +183,7 @@ class S3Files(Node):
 
             # Anything unclear must not pass for the end of the list.
             if more is not True or not following or following == token:
-                raise NodeError("invalid_aws_response")
+                raise ReadError("invalid_aws_response")
 
             token = following
 
@@ -193,7 +198,7 @@ class S3Files(Node):
 
         try:
             body = self.open_file(key, etag, span)
-        except NodeError as error:
+        except ReadError as error:
             # Any other failure can pass, so the whole read is done again.
             if error.code != "archived":
                 raise
@@ -204,16 +209,16 @@ class S3Files(Node):
         return {"rows": found.rows, "problem": "; ".join(found.problems)}
 
     def open_file(self, key: str, etag: str, span: Span) -> bytes:
-        assert isinstance(self.connection, Aws)
+        assert isinstance(self.connector, Aws)
 
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "file"
             # A file replaced since the listing is refused, then listed anew.
-            self.connection.call(
+            self.connector.call(
                 "s3api",
                 "get-object",
                 [
-                    f"--bucket={self.setting['bucket']}",
+                    f"--bucket={self.bucket}",
                     f"--key={key}",
                     f"--if-match={etag}",
                     str(path),

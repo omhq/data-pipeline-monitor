@@ -2,14 +2,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from connectors.approved import Approved
 from engine.definition import parse
 from engine.engine import Engine
 from engine.store import Store
-from nodes.connections import Connections
-from nodes.registry import create_nodes
+from nodes.node import create_nodes
 from nodes.runner import Runner
-from nodes.times import iso
 from observations.yaml import parse_yaml
+from readers.times import iso
 
 from .definitions import Version
 
@@ -28,20 +28,20 @@ def store_path(directory: Path, name: str) -> Path:
 class Watch:
     """One live definition, with a memory of its own.
 
-    A mistake in one definition, or a source that fails, never touches
+    A mistake in one definition, or a node that fails, never touches
     another. A new version carries on from what the last one remembered.
     """
 
     def __init__(
         self,
         version: Version,
-        connections: Connections,
+        approved: Approved,
         directory: Path,
         after_look: Callable[[], None] | None = None,
     ) -> None:
         self.version = version
         definition = parse(parse_yaml(version.yaml))
-        nodes = create_nodes(definition.sources, connections)
+        nodes = create_nodes(definition.nodes, approved)
         path = store_path(directory, version.name)
         path.parent.mkdir(exist_ok=True)
         self.store = Store(path)
@@ -70,7 +70,7 @@ class Watch:
     def issues(self, now_ms: int) -> list[str]:
         """List what stops this definition from seeing everything."""
         return [
-            f"source_unreadable: {self.version.name}.{name} ({state.problem})"
+            f"node_unreadable: {self.version.name}.{name} ({state.problem})"
             for name, state in self.runner.states.items()
             if state.problem_since_ms is not None
             and now_ms - state.problem_since_ms >= PATIENCE_MS
@@ -78,11 +78,11 @@ class Watch:
 
     def describe(self, now_ms: int) -> dict[str, Any]:
         progress = self.store.progress()
-        sources = {}
+        nodes = {}
 
         for name, state in self.runner.states.items():
             read_through = progress.get(name)
-            sources[name] = {
+            nodes[name] = {
                 "read_through": None
                 if read_through is None
                 else iso(read_through),
@@ -90,16 +90,14 @@ class Watch:
             }
 
             if state.problem is not None:
-                sources[name] |= {"problem": state.problem, "hint": state.hint}
+                nodes[name] |= {"problem": state.problem, "hint": state.hint}
             if state.intake.unnamed:
                 # The YAML looks for an ID that these records do not have.
-                sources[name]["records_without_id"] = dict(
-                    state.intake.unnamed
-                )
+                nodes[name]["records_without_id"] = dict(state.intake.unnamed)
 
         return {
             "version": self.version.number,
-            "sources": sources,
+            "nodes": nodes,
             "undecided": self.store.waiting(),
             "events_last_24h": self.store.level_counts(now_ms - DAY_MS),
         }

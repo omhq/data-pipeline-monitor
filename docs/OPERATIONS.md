@@ -163,14 +163,14 @@ Run the status command. It lists any issues. Then look at the messages with
 
 | Issue | What to do |
 | --- | --- |
-| `source_unreadable` | The reason is shown. `not_found` means it doesn't exist. Otherwise, check the sign-in and what it may read. Nothing is called missing until it works again. |
+| `node_unreadable` | The reason is shown. `not_found` means it doesn't exist. Otherwise, check the sign-in and what it may read. Nothing is called missing until it works again. |
 | `definition_refused` | `access.yaml` no longer allows what a definition uses. The messages say what. |
 | `checks_of_NAME_failed` | Look at the messages for the reason |
 | `alerts_failed`, `heartbeat_failed` | Check that the AWS sign-in may send them |
 | `low_disk` | Less than 1 GB is free |
 | `monitor_stopped` | Start it again |
 
-`status` also shows how far each source was read. `records_without_id` means that your YAML
+`status` also shows how far each node was read. `records_without_id` means that your YAML
 looks for an ID that those records don't have.
 
 If `make server` can't connect, check that `ssh_cidr` still matches your IP address.

@@ -196,6 +196,8 @@ assert all(
                 "observations",
                 "aws_access",
                 "engine",
+                "connectors",
+                "readers",
                 "nodes",
                 "monitor",
             ),
@@ -209,28 +211,28 @@ from monitor.access import Access
 from monitor.definitions import Definitions
 from monitor.events import read_events
 from monitor.service import Service
-from nodes.connections import Connections
+from connectors.approved import Approved
 from nodes.workbench import Workbench
 
 for module in pkgutil.walk_packages(monitor.__path__, "monitor."):
     if module.name != "monitor.__main__":
         importlib.import_module(module.name)
 
-connections = Connections({})
+approved = Approved({})
 yaml = '''
 version: 1
-sources:
-  timetable: {node: schedule, repeat: 1m}
+nodes:
+  timetable: {schedule: 1m}
 pipelines:
   jobs:
     things: {job: {}}
-    events: {due: {source: timetable, thing: {job: name}}}
+    events: {due: {node: timetable, thing: {job: name}}}
     rules: {never_due: {never: due}}
 '''
 data = Path(".")
 with (
-    closing(Definitions(data, Workbench(connections))) as definitions,
-    closing(Service(Access(connections), definitions, data)) as service,
+    closing(Definitions(data, Workbench(approved))) as definitions,
+    closing(Service(Access(approved), definitions, data)) as service,
 ):
     assert definitions.save_draft("jobs", yaml)["valid"]
     definitions.publish("jobs")

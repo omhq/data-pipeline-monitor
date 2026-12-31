@@ -128,7 +128,12 @@ def run_json(
                     if marker in stderr:
                         raise CollectionError(code, resume=code == "throttled")
 
-                raise CollectionError("aws_failure")
+                # The AWS CLI's own code for options that it can't accept.
+                raise CollectionError(
+                    "invalid_arguments"
+                    if process.returncode == 252
+                    else "aws_failure"
+                )
 
             try:
                 # Some successful writes, such as a metric, print nothing.

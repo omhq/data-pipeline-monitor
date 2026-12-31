@@ -2,16 +2,15 @@ import unittest
 from contextlib import closing
 from typing import Any
 
+from connectors.aws import Aws
+from connectors.errors import ReadError, TooMuch
 from engine.definition import parse
 from engine.engine import Engine
 from engine.store import Store
-from nodes.connections import Aws
-from nodes.errors import NodeError, TooMuch
-from nodes.registry import create_nodes
+from nodes.node import create_nodes
 from nodes.runner import Runner
 from nodes.workbench import Workbench
-
-from .support import AWS, MINUTE, FakeLogs, connections
+from tests.readers.support import AWS, MINUTE, FakeLogs, approved
 
 HOUR = 60 * MINUTE
 
@@ -19,11 +18,10 @@ HOUR = 60 * MINUTE
 def definition(**changes: Any) -> dict[str, Any]:
     return {
         "version": 1,
-        "sources": {
+        "nodes": {
             "app": {
-                "node": "cloudwatch_logs",
-                "connection": "logs",
-                "log_group": "/app",
+                "connector": "logs",
+                "cloudwatch_logs": "/app",
                 "lookback": "3h",
                 **changes,
             }
@@ -33,12 +31,12 @@ def definition(**changes: Any) -> dict[str, Any]:
                 "things": {"job": {}},
                 "events": {
                     "started": {
-                        "source": "app",
+                        "node": "app",
                         "when": {"at": "start"},
                         "thing": {"job": "job"},
                     },
                     "done": {
-                        "source": "app",
+                        "node": "app",
                         "when": {"at": "done"},
                         "thing": {"job": "job"},
                     },
@@ -65,13 +63,13 @@ LINES = [
 
 class RunnerTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.found = connections(logs=AWS)
+        self.found = approved(logs=AWS)
         self.logs = FakeLogs.replace_in(self.found, "logs", LINES)
 
     def runner(self, value: dict[str, Any], store: Store) -> Runner:
         parsed = parse(value)
         return Runner(
-            Engine(parsed, store), create_nodes(parsed.sources, self.found)
+            Engine(parsed, store), create_nodes(parsed.nodes, self.found)
         )
 
     def catch_up(self, runner: Runner, now_ms: int) -> list[tuple[str, str]]:
@@ -100,13 +98,13 @@ class RunnerTests(unittest.TestCase):
         with closing(Store(":memory:")) as store:
             runner = self.runner(definition(), store)
             node = runner.nodes["app"]
-            assert isinstance(node.connection, Aws)
+            assert isinstance(node.reader.connector, Aws)
             working = self.logs.call
 
             def broken(*_: object) -> dict[str, Any]:
-                raise NodeError("access_denied")
+                raise ReadError("access_denied")
 
-            setattr(node.connection, "call", broken)
+            setattr(node.reader.connector, "call", broken)
 
             with self.assertLogs("nodes.runner"):
                 self.assertEqual(self.catch_up(runner, 180 * MINUTE), [])
@@ -114,7 +112,7 @@ class RunnerTests(unittest.TestCase):
             state = runner.states["app"]
             self.assertEqual(state.problem, "access_denied")
             self.assertEqual(state.problem_since_ms, 180 * MINUTE)
-            setattr(node.connection, "call", working)
+            setattr(node.reader.connector, "call", working)
             # Nothing was lost: it goes on from where it first began.
             self.assertIn(("b", "bad"), self.catch_up(runner, 200 * MINUTE))
             self.assertIsNone(state.problem)
@@ -136,7 +134,7 @@ class RunnerTests(unittest.TestCase):
 
                 return working(service, operation, given, deadline)
 
-            setattr(node.connection, "call", limited)
+            setattr(node.reader.connector, "call", limited)
             found = []
 
             with self.assertLogs("nodes.runner"):
@@ -153,33 +151,34 @@ class RunnerTests(unittest.TestCase):
 
 class WorkbenchTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.found = connections(logs=AWS)
+        self.found = approved(logs=AWS)
         FakeLogs.replace_in(self.found, "logs", LINES)
         self.bench = Workbench(self.found)
 
     def test_describes_what_can_be_used_without_secrets(self) -> None:
         described = self.bench.describe()
         self.assertEqual(
-            described["connections"],
+            described["connectors"],
             {
                 "logs": {
                     "kind": "aws",
                     "log_groups": ["/app"],
                     "folders": [],
+                    "commands": [],
                 }
             },
         )
-        kinds = {item["node"]: item for item in described["nodes"]}
-        self.assertEqual(kinds["sql"]["connection"], ["snowflake", "sqlite"])
+        kinds = {item["reader"]: item for item in described["readers"]}
+        self.assertEqual(kinds["sql"]["connectors"], ["snowflake", "sqlite"])
         names = [item["name"] for item in kinds["sql"]["settings"]]
-        self.assertIn("query", names)
+        self.assertIn("sql", names)
 
     def test_check_says_what_is_wrong_and_where(self) -> None:
         self.assertTrue(self.bench.check(definition())["valid"])
         for changes, message in (
-            ({"node": "kafka"}, "sources.app: node is one of"),
-            ({"connection": "prod"}, "Available: logs"),
-            ({"every": "soon"}, "sources.app: every: Use a whole number"),
+            ({"sql": "SELECT"}, "nodes.app: A node needs one of"),
+            ({"connector": "prod"}, "Available: logs"),
+            ({"every": "soon"}, "nodes.app: every: Use a whole number"),
             ({"colour": 1}, "Unknown settings: colour"),
         ):
             with self.subTest(changes=changes):
@@ -187,7 +186,7 @@ class WorkbenchTests(unittest.TestCase):
                 self.assertIn(message, answer["problem"])
 
     def test_sample_shows_real_records(self) -> None:
-        source = definition()["sources"]["app"]
+        source = definition()["nodes"]["app"]
         answer = self.bench.sample(source, 0, HOUR, limit=1)
         self.assertEqual(
             answer["records"][0]["fields"], {"at": "start", "job": "a"}
