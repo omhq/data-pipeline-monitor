@@ -2,13 +2,16 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 COMPOSE := docker compose
-MONITOR := $(COMPOSE) exec monitor /opt/monitor/bin/python -m monitor
+MONITOR := $(COMPOSE) exec -T monitor /opt/monitor/bin/python -m monitor
 HERMES := $(COMPOSE) --profile hermes
 CONFIG_SOURCE ?=
 ARGS ?=
+NAME ?=
+FILE ?=
 export AWS_PROFILE SSH_KEY
 
 .PHONY: help credentials config up down restart status events logs \
+	definitions draft try publish stop \
 	deploy server server-logs server-start server-stop server-ssh \
 	hermes-configure hermes-up hermes-down hermes-status hermes-login \
 	hermes-chat hermes-shell test check format dev
@@ -18,9 +21,15 @@ help:
 	  'On your computer:' \
 	  '  make up AWS_PROFILE=YOUR_PROFILE           Start the monitor in the background' \
 	  '  make status | events | logs                See how it is doing (ARGS="--level bad")' \
-	  '  make restart                               Use your changed YAML' \
+	  '  make restart                               Use your changed access.yaml' \
 	  '  make down                                  Stop it and keep its data' \
 	  '  make credentials AWS_PROFILE=YOUR_PROFILE  Renew its AWS sign-in' \
+	  'What to monitor:' \
+	  '  make definitions                           List them' \
+	  '  make draft NAME=orders FILE=orders.yaml    Save and check a draft' \
+	  '  make try NAME=orders ARGS="--last 6h"      See what it would have said' \
+	  '  make publish NAME=orders                   Make it live' \
+	  '  make stop NAME=orders                      Stop following it' \
 	  'On the EC2 server (add AWS_PROFILE=... SSH_KEY=...):' \
 	  '  make deploy                                Install or update the monitor' \
 	  '  make server ARGS="status"                  Run a monitor command there' \
@@ -33,8 +42,8 @@ credentials:
 	@deploy/credentials.sh
 
 config:
-	@test -f .local/monitor/config/access.yaml -a -f .local/monitor/config/pipelines.yaml || { echo 'Create access.yaml and pipelines.yaml in .local/monitor/config first. See docs/SETUP.md.' >&2; exit 1; }
-	$(COMPOSE) run --rm --build --no-deps monitor check
+	@test -f .local/monitor/config/access.yaml || { echo 'Create .local/monitor/config/access.yaml first. See docs/SETUP.md.' >&2; exit 1; }
+	$(COMPOSE) run --rm --build --no-deps monitor access
 
 up: credentials config
 	$(COMPOSE) up --build --detach --wait monitor
@@ -50,6 +59,17 @@ status:
 
 events:
 	@$(MONITOR) events $(ARGS)
+
+definitions:
+	@$(MONITOR) definitions
+
+draft:
+	@test -n "$(NAME)" -a -f "$(FILE)" || { echo 'Set NAME and FILE.' >&2; exit 1; }
+	@$(MONITOR) draft "$(NAME)" < "$(FILE)"
+
+try publish stop:
+	@test -n "$(NAME)" || { echo 'Set NAME.' >&2; exit 1; }
+	@$(MONITOR) $@ "$(NAME)" $(ARGS)
 
 logs:
 	$(COMPOSE) logs --follow monitor
@@ -104,7 +124,7 @@ check:
 	$(COMPOSE) build test
 	$(COMPOSE) run --rm --no-deps test python -m ruff format --no-cache --check .
 	$(COMPOSE) run --rm --no-deps test python -m ruff check --no-cache .
-	$(COMPOSE) run --rm --no-deps -e PYTHONPYCACHEPREFIX=/tmp/hermes-pycache test python -m compileall -q aws_access observations collector incidents tool_boundary monitor investigator pipeline deploy evals tests
+	$(COMPOSE) run --rm --no-deps -e PYTHONPYCACHEPREFIX=/tmp/hermes-pycache test python -m compileall -q aws_access observations collector engine nodes incidents tool_boundary monitor legacy_monitor investigator pipeline deploy evals tests
 
 format:
 	$(COMPOSE) build test

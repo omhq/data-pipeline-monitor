@@ -1,130 +1,116 @@
-import tempfile
 import unittest
 from contextlib import closing
-from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Any
 
-from monitor import alerts, pool
-from monitor.pool import Level, MonitorEvent
-from tests.monitor.test_pool import EVENT
+from engine.records import Finding, Level
+from engine.store import Store
+from monitor import alerts
 
-NOW = 1_800_000_000
+HOUR = alerts.INTERVAL_SECONDS
+START = 1_800_000_000
+
+
+def finding(
+    thing: str, level: Level = "bad", *, recovered: bool = False, **more: Any
+) -> Finding:
+    values: dict[str, Any] = {
+        "pipeline": "orders",
+        "rule": "arrives",
+        "message": "not loaded within 5 minutes of landed",
+        **more,
+    }
+    return Finding(
+        f"{thing}-{level}-{recovered}",
+        kind="problem",
+        thing=thing,
+        label=f"{thing}.json",
+        at_ms=START * 1000,
+        level=level,
+        recovered=recovered,
+        **values,
+    )
 
 
 class AlertTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
+        temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
         self.sent: list[tuple[str, str]] = []
+        self.store = self.enterContext(closing(Store(":memory:")))
 
-    def add(
-        self, identifier: str, level: Level = "bad", *, recovered: bool = False
-    ) -> None:
-        event = replace(
-            EVENT,
-            identifier=identifier,
-            level=level,
-            detected_at=NOW - 60,
-            summary=f"summary of {identifier}",
-            details={"recovered": recovered},
+    def add(self, *findings: Finding) -> None:
+        with self.store.transaction():
+            for item in findings:
+                self.store.add_finding(item.identifier, item, standing=True)
+
+    def send(self, now: int) -> int:
+        def publish(subject: str, message: str) -> None:
+            self.sent.append((subject, message))
+
+        return alerts.send(
+            {"orders": self.store}, self.directory, publish, now
         )
 
-        with closing(pool.connect(self.directory / pool.FILENAME)) as events:
-            with events:
-                pool.emit(events, [event])
-
-    def send(self, now: int = NOW) -> int:
-        result = alerts.send(
-            self.directory,
-            lambda subject, message: self.sent.append((subject, message)),
-            now,
-        )
-        return result["events_sent"]
-
-    def test_only_bad_events_and_recoveries_are_sent_once(self) -> None:
-        self.assertEqual(self.send(), 0)
-        self.add("fine", "good")
-        self.add("odd", "warning")
-        self.assertEqual(self.send(), 0)
-        self.add("broken")
-        self.add("fixed", "good", recovered=True)
-        self.assertEqual(self.send(), 2)
-        self.assertIn("1 problem in", self.sent[0][0])
-        self.assertIn("BAD  log: summary of broken (once, at", self.sent[0][1])
-        self.assertIn("FIXED  log: summary of fixed", self.sent[0][1])
-        self.assertNotIn("summary of odd", self.sent[0][1])
-        self.assertEqual(self.send(NOW + alerts.INTERVAL_SECONDS), 0)
-
-    def test_later_problems_wait_for_the_next_hourly_email(self) -> None:
-        self.add("first")
-        self.assertEqual(self.send(), 1)
-        self.add("second")
-        self.add("third")
-        self.assertEqual(self.send(NOW + 60), 0)
-        self.assertEqual(self.send(NOW + alerts.INTERVAL_SECONDS), 2)
+    def test_first_problem_is_sent_at_once_then_hourly(self) -> None:
+        self.add(finding("a"))
+        self.assertEqual(self.send(START), 1)
+        self.add(finding("b"), finding("c"))
+        self.assertEqual(self.send(START + HOUR - 1), 0)
+        self.assertEqual(self.send(START + HOUR), 2)
+        self.assertEqual(self.send(START + 2 * HOUR), 0)
         self.assertEqual(len(self.sent), 2)
+        subject, message = self.sent[1]
+        self.assertEqual(subject, "Data Pipeline Monitor: 1 problem in orders")
+        self.assertIn("BAD  arrives (2 times)", message)
+        self.assertIn("b.json: not loaded within 5 minutes", message)
+        self.assertNotIn("a.json", message)
 
-    def test_a_failed_email_is_tried_again(self) -> None:
-        self.add("first")
+    def test_only_a_bad_problem_has_a_recovery_worth_an_email(self) -> None:
+        self.add(
+            finding("fine", "good"),
+            finding("odd", "warning"),
+            finding("odd", "good", recovered=True),
+        )
+        self.assertEqual(self.send(START), 0)
+        self.add(finding("a"), finding("a", "good", recovered=True))
+        self.assertEqual(self.send(START), 1)
+        subject, message = self.sent[0]
+        self.assertIn("recovered in orders", subject)
+        self.assertIn("FIXED  arrives", message)
+        self.assertNotIn("odd", message)
 
-        def fail(_subject: str, _message: str) -> None:
-            raise RuntimeError("not sent")
+    def test_a_failed_email_is_sent_again(self) -> None:
+        self.add(finding("a"))
+
+        def fail(subject: str, message: str) -> None:
+            raise RuntimeError
 
         with self.assertRaises(RuntimeError):
-            alerts.send(self.directory, fail, NOW)
+            alerts.send({"orders": self.store}, self.directory, fail, START)
 
-        self.assertEqual(self.send(), 1)
+        self.assertEqual(self.send(START), 1)
 
-    def test_repeats_share_one_line_and_fixed_deliveries_are_not_bad(
+    def test_a_flood_of_strange_text_still_makes_one_short_email(
         self,
     ) -> None:
-        def delivery(
-            minute: int, outcome: str, level: Level = "bad"
-        ) -> MonitorEvent:
-            occurrence = f"2026-12-30T16:{minute:02}:00Z"
-            return replace(
-                EVENT,
-                identifier=f"{minute}-{level}",
-                level=level,
-                subject="orders_pipeline",
-                summary=f"orders_pipeline orders for {occurrence}: {outcome}",
-                details={
-                    "recovered": level == "good",
-                    "result": {
-                        "check_id": str(minute),
-                        "expectation_id": "orders",
-                        "occurrence": occurrence,
-                        "scheduled_at": 1798646400 + minute * 60,
-                    },
-                },
+        self.add(
+            *(
+                finding(
+                    f"{number}\0\n" + "é" * 5000,
+                    pipeline=f"p{number % 60}",
+                    rule=f"r{number % 7}",
+                )
+                for number in range(3000)
             )
-
-        subject, message = alerts.compose(
-            [
-                delivery(1, "found 5 rows"),
-                delivery(6, "evidence is missing"),
-                delivery(11, "found 5 rows"),
-                delivery(6, "as expected", "good"),
-            ]
         )
-        self.assertIn("1 problem in orders_pipeline", subject)
-        self.assertEqual(
-            message.splitlines()[1:3],
-            [
-                "  BAD  orders: found 5 rows "
-                "(2 times, last at 2026-12-30 16:11 UTC)",
-                "  FIXED  orders: arrived late or was corrected "
-                "(once, at 2026-12-30 16:06 UTC)",
-            ],
-        )
-
-    def test_long_lists_are_shortened(self) -> None:
-        for number in range(alerts.MAX_LINES + 3):
-            self.add(f"event-{number}")
-
-        self.send()
-        self.assertIn("and 3 more", self.sent[0][1])
+        self.send(START)
+        subject, message = self.sent[0]
+        self.assertLessEqual(len(message.encode()), alerts.MAX_BYTES + 100)
+        self.assertNotIn("\0", message)
+        self.assertLessEqual(len(subject), 100)
 
 
 if __name__ == "__main__":

@@ -3,26 +3,25 @@
 Lightweight data observability for AWS pipelines.
 
 Data Pipeline Monitor watches your data pipelines and tells you when something looks
-wrong. You describe a healthy pipeline in YAML. It checks your logs and files on
-AWS and records what it finds:
+wrong. You describe a healthy pipeline in YAML. It follows each file, order, or report
+through your logs, S3 files, and databases, and records what it finds:
 
-- **good**: the data arrived and looks right
+- **good**: it arrived and looks right
 - **warning**: something looks off, or could not be checked
-- **bad**: data is missing or wrong, or a log shows a failure
+- **bad**: it is late, missing, or wrong, or a step failed
 
 It can email you when data is bad. You don't need to change your pipelines.
 
 ```mermaid
 flowchart LR
-    aws["Your logs and files"] --> engine["Data Pipeline Monitor"]
+    aws["Your logs, files,<br/>and databases"] --> engine["Data Pipeline Monitor"]
     yaml["Your YAML"] --> engine
     engine --> events["Good, warning,<br/>and bad events"]
     events --> email["Email alerts"]
-    events -.->|optional| hermes["Hermes AI agent<br/>explains problems"]
 ```
 
-You can also turn on Hermes, an AI agent that investigates warning and bad
-events and suggests what to do next. It is off by default.
+Hermes, an optional AI agent, can investigate problems and suggest what to do next. For
+now it [runs separately](docs/SETUP.md#hermes), with older checks of its own.
 
 ## Quick start
 
@@ -32,13 +31,21 @@ pipeline's logs and files. On your computer:
 ```bash
 mkdir -p .local/monitor/config
 cp access.example.yaml .local/monitor/config/access.yaml
-cp infra/pipelines/s3-sqs-lambda/pipelines.yaml .local/monitor/config/
 ```
 
-Fill in your AWS account, bucket, and log group in `access.yaml`. Then start:
+Fill in your AWS account, log groups, and S3 folders in `access.yaml`. Then start:
 
 ```bash
 make up AWS_PROFILE=YOUR_PROFILE
+```
+
+Next, [describe your pipeline](docs/ENGINE.md) in a YAML file. Save it as a draft, try it
+on past data, and make it live:
+
+```bash
+make draft NAME=orders FILE=orders.yaml
+make try NAME=orders
+make publish NAME=orders
 ```
 
 See what it found:
@@ -50,16 +57,16 @@ make events
 
 `make down` stops it. Your data is kept.
 
-Next, [tell it what healthy looks like](docs/OBSERVATION_CONFIG.md).
-
 ## Guides
 
 - [Setup](docs/SETUP.md): run it on your computer or on AWS
-- [Configuration](docs/OBSERVATION_CONFIG.md): write your YAML
+- [Describe a pipeline](docs/ENGINE.md): things, events, links, and rules
+- [Sources](docs/NODES.md): read logs, files, databases, or anything else
 - [Daily use](docs/OPERATIONS.md): start, stop, read events, fix common problems
 - [How it works](docs/ARCHITECTURE.md): the main parts and limits
 - [Access and safety](docs/ACCESS.md): what it can read on AWS
 - [Backup and recovery](docs/RECOVERY.md): save, restore, and upgrade
+- [Hermes checks](docs/OBSERVATION_CONFIG.md): the older YAML that Hermes still uses
 - [Testing Hermes](docs/EVALUATION.md): try it on known failures
 
 ## Development

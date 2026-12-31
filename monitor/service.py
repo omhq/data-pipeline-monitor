@@ -3,284 +3,248 @@ import logging
 import os
 import shutil
 import signal
-import tempfile
+import sqlite3
 import time
 from collections.abc import Callable
 from contextlib import closing
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from collector import poll
-from collector.execution import CollectionError, Deadline
-from collector.providers.aws.client import AwsClient
-from collector.providers.aws.identity import AwsIdentity
+from collector.execution import Deadline
+from engine.store import StoreError
+from nodes.workbench import Workbench
 from observations.configuration import InvalidConfiguration
 from observations.files import install_bytes
 
-from . import alerts, pool
-from .access import ACCESS_FILENAME, load_access
-from .configurations import (
-    LOG_RULES_FILENAME,
-    PIPELINE_HEALTH_FILENAME,
-    YAML_FILENAME,
-)
-from .configure import TEMPLATES, configure
-from .log_rules import cli as log_rules
-from .pipeline_health import cli as pipeline_health
+from . import alerts
+from .access import SEND_SECONDS, Access, load_access
+from .definitions import Definitions, Version
+from .watch import Watch
 
 STATUS_FILENAME = "status.json"
 CYCLE_SECONDS = 15
 HEARTBEAT_SECONDS = 60
 STALE_SECONDS = 600
-AWS_SECONDS = 40
 MINIMUM_FREE_BYTES = 1024**3
 METRIC_NAMESPACE = "DataPipelineMonitor"
 LOGGER = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True)
-class Settings:
-    """Both configuration files, checked and ready to run."""
-
-    access: dict[str, Any]
-    collection: dict[str, Any]
-    log_rules: dict[str, Any]
-    deliveries: dict[str, Any]
-
-
-def load_settings(directory: Path) -> Settings:
-    for filename in (ACCESS_FILENAME, YAML_FILENAME):
-        if not (directory / filename).is_file():
-            raise InvalidConfiguration(f"{filename} is missing")
-
-    access = load_access(directory / ACCESS_FILENAME)
-
-    with tempfile.TemporaryDirectory() as temporary:
-        compiled = Path(temporary)
-
-        try:
-            collection = configure(directory, TEMPLATES, access, compiled)
-        except CollectionError as error:
-            raise InvalidConfiguration(
-                f"{YAML_FILENAME} uses something {ACCESS_FILENAME} does not "
-                f"allow ({error.code})"
-            ) from None
-
-        return Settings(
-            access,
-            collection,
-            json.loads((compiled / LOG_RULES_FILENAME).read_text()),
-            json.loads((compiled / PIPELINE_HEALTH_FILENAME).read_text()),
-        )
-
-
-def aws(access: dict[str, Any], *command: str) -> dict[str, Any]:
-    service, operation, *arguments = command
-    client = AwsClient(AwsIdentity.load(access))
-    return client.call(service, operation, arguments, Deadline(AWS_SECONDS))
-
-
 class Service:
-    """Collect, check, and alert in turn. A failing step skips only itself."""
+    """Follow whatever is live, and tell you about it.
 
-    def __init__(self, settings: Settings, directory: Path) -> None:
-        self.settings = settings
+    A step that fails is reported and skips only itself.
+    """
+
+    def __init__(
+        self, access: Access, definitions: Definitions, directory: Path
+    ) -> None:
+        self.access = access
+        self.definitions = definitions
         self.directory = directory
+        self.watches: dict[str, Watch] = {}
+        # Versions that could not start, so the reason is logged only once.
+        self.refused: dict[str, Version] = {}
         self.issues: list[str] = []
+        self.reported = ["starting"]
         self.next_heartbeat = 0.0
 
-    def attempt(
-        self, name: str, step: Callable[[], dict[str, Any] | None]
-    ) -> dict[str, Any]:
+    def close(self) -> None:
+        for watch in self.watches.values():
+            watch.close()
+
+    @property
+    def behind(self) -> bool:
+        return any(watch.runner.behind for watch in self.watches.values())
+
+    def attempt(self, what: str, step: Callable[[], object]) -> None:
         try:
-            result = step()
+            step()
         except Exception as error:
-            self.issues.append(f"{name}_failed")
+            self.issues.append(f"{what}_failed")
             LOGGER.warning(
                 "Step failed. step=%s error_type=%s code=%s",
-                name,
+                what,
                 type(error).__name__,
                 getattr(error, "code", None),
             )
-            return {}
 
-        return result or {}
+    def refresh(self) -> None:
+        """Start, replace, and stop watches to match what is live."""
+        live = self.definitions.live()
 
-    def collect(self) -> None:
-        settings = self.settings
-        result = self.attempt(
-            "collection",
-            lambda: poll.run(
-                settings.access, settings.collection, self.directory
-            ),
-        )
+        for name, watch in list(self.watches.items()):
+            if live.get(name) != watch.version:
+                watch.close()
+                del self.watches[name]
 
-        for source in result.get("sources", {}).values():
-            if source["status"] == "failed":
-                self.issues.append(
-                    f"log_not_collected: {', '.join(source['aliases'])} "
-                    f"({source['last_error']})"
+                if name not in live:
+                    LOGGER.info("Stopped %s.", name)
+
+        for name, version in live.items():
+            if name in self.watches:
+                continue
+
+            try:
+                self.watches[name] = Watch(
+                    version,
+                    self.access.connections,
+                    self.directory,
+                    self.save_status,
                 )
+            except (InvalidConfiguration, StoreError, sqlite3.Error) as error:
+                # It was valid when published, so the access has changed.
+                self.issues.append(f"definition_refused: {name}")
 
-    def check(self) -> None:
-        settings = self.settings
-        rules = self.attempt(
-            "log_rules",
-            lambda: log_rules.run(
-                settings.log_rules, settings.collection, self.directory
-            ),
-        )
+                if self.refused.get(name) != version:
+                    LOGGER.warning("Can't start %s: %s", name, error)
 
-        for log, state in rules.get("sources", {}).items():
-            if state in ("failed", "retention_gap"):
-                self.issues.append(f"log_rules_{state}: {log}")
+                self.refused[name] = version
+            else:
+                self.refused.pop(name, None)
+                LOGGER.info("Following %s, version %d.", name, version.number)
 
-        deliveries = self.attempt(
-            "delivery_checks",
-            lambda: pipeline_health.run(
-                settings.access,
-                settings.deliveries,
-                settings.collection,
-                self.directory,
-            ),
-        )
-
-        if deliveries.get("check_errors"):
-            self.issues.append("delivery_checks_failed")
-
-    def publish(self, subject: str, message: str) -> None:
-        access = self.settings.access
-        aws(
-            access,
-            "sns",
-            "publish",
-            "--topic-arn",
-            access["alert_topic_arn"],
-            "--subject",
-            subject,
-            "--message",
-            message,
-        )
-        LOGGER.info("Alert sent.")
+    def watch(self) -> None:
+        for name, watch in self.watches.items():
+            self.attempt(
+                f"checks_of_{name}",
+                lambda: watch.tick(int(time.time() * 1000)),
+            )
+            self.issues += watch.issues(int(time.time() * 1000))
 
     def alert(self) -> None:
-        if self.settings.access.get("alert_topic_arn") is None:
+        topic = self.access.topic
+
+        if topic is None:
             return
 
-        self.attempt(
-            "alerts",
-            lambda: alerts.send(
-                self.directory, self.publish, int(time.time())
-            ),
-        )
+        def send() -> None:
+            stores = {
+                name: watch.store for name, watch in self.watches.items()
+            }
+
+            if alerts.send(
+                stores, self.directory, topic.publish, int(time.time())
+            ):
+                LOGGER.info("Alert sent.")
+
+        self.attempt("alerts", send)
 
     def beat(self) -> None:
         """Tell AWS we are alive. Its alarm emails you when this stops."""
-        access = self.settings.access
-        name = access.get("heartbeat_name")
+        heartbeat = self.access.heartbeat
 
-        if name is None or time.monotonic() < self.next_heartbeat:
+        if heartbeat is None or time.monotonic() < self.next_heartbeat:
             return
 
-        healthy = int(not self.issues)
+        metric = {
+            "MetricName": "Healthy",
+            "Dimensions": [{"Name": "Monitor", "Value": heartbeat.name}],
+            "Value": int(not self.issues),
+            "Unit": "Count",
+        }
         self.next_heartbeat = time.monotonic() + HEARTBEAT_SECONDS
         self.attempt(
             "heartbeat",
-            lambda: aws(
-                access,
+            lambda: heartbeat.connection.call(
                 "cloudwatch",
                 "put-metric-data",
-                "--namespace",
-                METRIC_NAMESPACE,
-                "--metric-data",
-                json.dumps(
-                    [
-                        {
-                            "MetricName": "Healthy",
-                            "Dimensions": [{"Name": "Monitor", "Value": name}],
-                            "Value": healthy,
-                            "Unit": "Count",
-                        }
-                    ]
-                ),
+                [
+                    f"--namespace={METRIC_NAMESPACE}",
+                    f"--metric-data={json.dumps([metric])}",
+                ],
+                Deadline(SEND_SECONDS),
             ),
         )
 
-    def cycle(self) -> dict[str, Any]:
+    def save_status(self) -> None:
+        """Also called between long reads, to show that the loop turns."""
+        now_ms = int(time.time() * 1000)
+        status = {
+            "healthy": not self.reported,
+            "issues": self.reported,
+            "definitions": {
+                name: watch.describe(now_ms)
+                for name, watch in self.watches.items()
+            },
+            "alive_at": now_ms // 1000,
+        }
+        install_bytes(
+            self.directory / STATUS_FILENAME, json.dumps(status).encode()
+        )
+
+    def cycle(self) -> list[str]:
+        """Do everything once and return what is wrong with the monitor."""
         self.issues = []
-        self.collect()
-        self.check()
+        self.attempt("definitions", self.refresh)
+        self.watch()
         self.alert()
 
         if shutil.disk_usage(self.directory).free < MINIMUM_FREE_BYTES:
             self.issues.append("low_disk")
 
         self.beat()
-        status = {
-            "healthy": not self.issues,
-            "issues": self.issues,
-            "completed_at": int(time.time()),
-        }
-        install_bytes(
-            self.directory / STATUS_FILENAME, json.dumps(status).encode()
-        )
-        return status
+        self.reported = self.issues
+        self.save_status()
+        return self.issues
 
 
 def run(configuration: Path, directory: Path) -> None:
     os.umask(0o027)
-    settings = load_settings(configuration)
-    service = Service(settings, directory)
+    access = load_access(configuration)
     # Docker stops a container with SIGTERM. Saved state is transactional.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     previous: list[str] | None = None
-    LOGGER.info("Monitoring started.")
 
-    try:
-        while True:
-            started = time.monotonic()
-            issues = service.cycle()["issues"]
+    with (
+        closing(
+            Definitions(directory, Workbench(access.connections))
+        ) as definitions,
+        closing(Service(access, definitions, directory)) as service,
+    ):
+        LOGGER.info("Monitoring started.")
 
-            if issues != previous:
-                LOGGER.log(
-                    logging.WARNING if issues else logging.INFO,
-                    "Monitor is %s.",
-                    "unhealthy: " + "; ".join(issues) if issues else "healthy",
-                )
+        try:
+            while True:
+                started = time.monotonic()
+                issues = service.cycle()
 
-            previous = issues
-            time.sleep(max(0, CYCLE_SECONDS - (time.monotonic() - started)))
-    except KeyboardInterrupt:
-        LOGGER.info("Monitoring stopped.")
+                if issues != previous:
+                    LOGGER.log(
+                        logging.WARNING if issues else logging.INFO,
+                        "Monitor is %s.",
+                        "unhealthy: " + "; ".join(issues)
+                        if issues
+                        else "healthy",
+                    )
+
+                previous = issues
+
+                if not service.behind:
+                    spent = time.monotonic() - started
+                    time.sleep(max(0, CYCLE_SECONDS - spent))
+        except KeyboardInterrupt:
+            LOGGER.info("Monitoring stopped.")
 
 
 def read_status(directory: Path) -> dict[str, Any]:
     path = directory / STATUS_FILENAME
 
     if not path.exists():
-        return {"healthy": False, "issues": ["starting"], "completed_at": 0}
+        return {"healthy": False, "issues": ["starting"], "alive_at": 0}
 
     status = json.loads(path.read_text())
 
-    if time.time() - status["completed_at"] > STALE_SECONDS:
+    if not is_recent(status):
         return {**status, "healthy": False, "issues": ["monitor_stopped"]}
 
     return status
 
 
+def is_recent(status: dict[str, Any]) -> bool:
+    return time.time() - status.get("alive_at", 0) <= STALE_SECONDS
+
+
 def is_running(directory: Path) -> bool:
-    """Say if the loop is turning, whatever it found on AWS."""
-    status = read_status(directory)
-    return time.time() - status["completed_at"] <= STALE_SECONDS
-
-
-def describe_status(directory: Path) -> dict[str, Any]:
-    path = directory / pool.FILENAME
-    counts = None
-
-    if path.exists():
-        with closing(pool.connect(path, readonly=True)) as events:
-            counts = pool.counts(events, int(time.time()) - 86400)
-
-    return {**read_status(directory), "events_last_24h": counts}
+    """Say if the loop is turning, whatever it found."""
+    return is_recent(read_status(directory))

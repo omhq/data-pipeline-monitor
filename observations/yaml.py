@@ -46,8 +46,12 @@ class Loader(yaml.SafeLoader):
 
 
 def load_yaml(path: Path) -> dict[str, Any]:
+    return parse_yaml(path.read_bytes())
+
+
+def parse_yaml(payload: bytes | str) -> dict[str, Any]:
     try:
-        value = yaml.load(path.read_bytes(), Loader=Loader)
+        value = yaml.load(payload, Loader=Loader)
     except yaml.YAMLError, UnicodeError, RecursionError:
         raise InvalidConfiguration("Invalid configuration YAML") from None
 

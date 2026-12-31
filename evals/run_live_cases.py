@@ -7,8 +7,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from monitor import pool
-from monitor import state as monitor_state
+from legacy_monitor import pool
+from legacy_monitor import state as monitor_state
 from observations.console import write_json
 
 from .assessment import assess_finding
@@ -82,7 +82,7 @@ def run_case(
     detect = [
         str(collector_python),
         "-m",
-        "monitor.log_rules.cli",
+        "legacy_monitor.log_rules.cli",
         "--definition",
         str(log_rules),
         "--plan",

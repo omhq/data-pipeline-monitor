@@ -1,0 +1,101 @@
+# No files. An order message becomes shipments (split), and a day of orders
+# becomes one report (merge). A second report names no orders (lost ID).
+version: 1
+sources:
+  queue:
+    node: made_up
+  database:
+    node: made_up
+  clock:
+    node: made_up
+
+pipelines:
+  orders:
+    things:
+      order: {}
+      shipment: {}
+      report: {}
+      summary: {}
+      day: {}
+
+    events:
+      placed:
+        source: queue
+        when: {type: order_placed}
+        thing: {order: order.id}
+        keep: {items: order.items, amount: order.amount}
+      shipped:
+        source: database
+        when: {table: shipments}
+        thing: {shipment: shipment_id}
+        keep: {items: item_count}
+      delivered:
+        source: queue
+        when: {type: delivered}
+        thing: {shipment: shipment}
+      reported:
+        source: database
+        when: {table: reports}
+        thing: {report: [region, day]}
+        keep: {orders: order_count, amount: total}
+      summarized:
+        source: database
+        when: {table: summaries}
+        thing: {summary: day}
+        keep: {orders: order_count}
+      day_ended:
+        source: clock
+        thing: {day: day}
+      day_summarized:
+        source: database
+        when: {table: summaries}
+        thing: {day: day}
+
+    links:
+      ships_in:
+        reverse: ships
+        source: database
+        when: {table: shipments}
+        from: {order: order_id}
+        to: {shipment: shipment_id}
+      counted_in:
+        reverse: counts
+        source: database
+        when: {table: report_orders}
+        from: {order: order_id}
+        to: {report: [region, day]}
+
+    rules:
+      every_item_shipped:
+        after: placed
+        value: {sum: shipped.items, over: ships_in}
+        equals: {value: placed.items}
+        within: 24h
+      every_shipment_delivered:
+        after: placed
+        every: ships_in
+        expect: delivered
+        within: 72h
+      report_has_all_orders:
+        after: reported
+        value: {count: counts}
+        equals: {value: reported.orders}
+        within: 10m
+      report_total:
+        after: reported
+        value: {sum: placed.amount, over: counts}
+        equals: {value: reported.amount}
+        within: 10m
+        otherwise: warning
+      report_delivered:
+        after: reported
+        every: [counts, ships_in]
+        expect: delivered
+        within: 72h
+      summary_not_empty:
+        value: summarized.orders
+        at_least: 1
+      summary_every_day:
+        after: day_ended
+        expect: day_summarized
+        within: 1h

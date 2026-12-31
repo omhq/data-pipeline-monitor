@@ -15,10 +15,10 @@ from typing import Any
 from collector.definition import feeds
 from incidents.database import connect, validate_schema
 from investigator.runtime.reports import export
-from monitor import pool, state
-from monitor.configurations import COMPILED_FILENAMES, YAML_FILENAME
-from monitor.configure import TEMPLATES, configure
-from monitor.log_rules.matching import MatchError
+from legacy_monitor import pool, state
+from legacy_monitor.configurations import COMPILED_FILENAMES, YAML_FILENAME
+from legacy_monitor.configure import TEMPLATES, configure
+from legacy_monitor.log_rules.matching import MatchError
 from observations import store
 from observations.configuration import duration
 from observations.console import configure_logging

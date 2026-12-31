@@ -20,13 +20,17 @@ from investigator.capabilities.pipeline_health.tools.client import (
 )
 from investigator.runtime.investigation_worker import investigate_next
 from investigator.runtime.sessions import InvestigationSession
-from monitor import pool
-from monitor.pipeline_health import cli
-from monitor.pipeline_health.definition import Definition, parse
-from monitor.pipeline_health.evaluator import DeliveryChecks
-from monitor.pipeline_health.history import History
-from tests.monitor.support import CONFIG as MONITOR_CONFIG
-from tests.monitor.support import FakeReader, documented_definitions, listing
+from legacy_monitor import pool
+from legacy_monitor.pipeline_health import cli
+from legacy_monitor.pipeline_health.definition import Definition, parse
+from legacy_monitor.pipeline_health.evaluator import DeliveryChecks
+from legacy_monitor.pipeline_health.history import History
+from tests.legacy_monitor.support import CONFIG as MONITOR_CONFIG
+from tests.legacy_monitor.support import (
+    FakeReader,
+    documented_definitions,
+    listing,
+)
 from tool_boundary.executor import Executor
 from tool_boundary.models import ApprovedAction, PolicyDenied
 from tool_boundary.process import Deadline

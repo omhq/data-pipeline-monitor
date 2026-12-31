@@ -33,7 +33,7 @@ resource "aws_iam_role_policy" "read_pipelines" {
   role = aws_iam_role.monitor.id
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = concat([
+    Statement = [
       {
         Effect    = "Allow"
         Action    = "s3:ListBucket"
@@ -50,14 +50,7 @@ resource "aws_iam_role_policy" "read_pipelines" {
         Action   = "logs:FilterLogEvents"
         Resource = [for group in local.approved_logs : "${local.approved_log_group}:${group}:*"]
       }
-      ], length(var.cloudtrail_resource_names) > 0 ? [
-      {
-        Effect    = "Allow"
-        Action    = "cloudtrail:LookupEvents"
-        Resource  = "*"
-        Condition = { StringEquals = { "aws:RequestedRegion" = var.aws_region } }
-      }
-    ] : [])
+    ]
   })
 }
 

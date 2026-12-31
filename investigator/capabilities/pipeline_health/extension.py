@@ -2,11 +2,11 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
-from monitor.pipeline_health.collection import with_collection
-from monitor.pipeline_health.definition import parse
-from monitor.pipeline_health.evaluator import DeliveryChecks
-from monitor.pipeline_health.history import History
-from monitor.state import CHECKS_FILENAME
+from legacy_monitor.pipeline_health.collection import with_collection
+from legacy_monitor.pipeline_health.definition import parse
+from legacy_monitor.pipeline_health.evaluator import DeliveryChecks
+from legacy_monitor.pipeline_health.history import History
+from legacy_monitor.state import CHECKS_FILENAME
 from observations import store
 from observations.configuration import InvalidConfiguration
 from tool_boundary.catalog import ToolPackages

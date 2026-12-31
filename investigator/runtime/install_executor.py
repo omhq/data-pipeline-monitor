@@ -9,8 +9,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from monitor.pipeline_health.collection import with_collection
-from monitor.pipeline_health.definition import bind, parse
+from legacy_monitor.pipeline_health.collection import with_collection
+from legacy_monitor.pipeline_health.definition import bind, parse
 from observations.console import configure_logging
 
 from .services import CONFIGURATION, selects_hermes
@@ -76,7 +76,7 @@ def main() -> None:
     if not release.exists():
         for package in (
             "aws_access",
-            "monitor",
+            "legacy_monitor",
             "observations",
             "tool_boundary",
             "investigator/capabilities",

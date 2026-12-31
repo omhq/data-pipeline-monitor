@@ -8,10 +8,16 @@
 !aws_access/**
 !observations/
 !observations/**
+!engine/
+!engine/**
+!nodes/
+!nodes/**
 !incidents/
 !incidents/**
 !monitor/
 !monitor/**
+!legacy_monitor/
+!legacy_monitor/**
 !investigator/
 !investigator/**
 !tool_boundary/

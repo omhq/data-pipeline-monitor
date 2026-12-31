@@ -17,6 +17,8 @@ RUN /usr/bin/python3.14 -m venv /opt/monitor \
 COPY collector collector
 COPY aws_access aws_access
 COPY observations observations
+COPY engine engine
+COPY nodes nodes
 COPY monitor monitor
 ENV PYTHONDONTWRITEBYTECODE=1
 USER monitor
@@ -45,11 +47,14 @@ COPY aws_access aws_access
 COPY observations observations
 COPY incidents incidents
 COPY monitor monitor
+COPY legacy_monitor legacy_monitor
 COPY investigator investigator
 COPY tool_boundary tool_boundary
 COPY pipeline pipeline
 COPY evals evals
 COPY deploy deploy
+COPY engine engine
+COPY nodes nodes
 
 FROM base AS setup
 ENV PYTHONDONTWRITEBYTECODE=1

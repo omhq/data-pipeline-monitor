@@ -14,8 +14,8 @@ from collector.registered import CONNECTORS
 from incidents.database import connect
 from investigator.runtime import investigation_worker
 from investigator.runtime.locking import investigation_lock
-from monitor import pool
-from monitor.log_rules.consumer import consume
+from legacy_monitor import pool
+from legacy_monitor.log_rules.consumer import consume
 from observations import store
 from observations.models import Event, Page
 from observations.subscriptions import manifest

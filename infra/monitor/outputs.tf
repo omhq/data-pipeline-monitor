@@ -19,19 +19,28 @@ output "repository_url" {
 output "access" {
   description = "The server's access.yaml. It holds no secrets."
   value = {
-    version    = 1
-    account_id = var.expected_account_id
-    region     = var.aws_region
-    authentication = {
-      source        = "instance"
-      principal_arn = aws_iam_role.monitor.arn
+    version = 1
+    connections = {
+      aws = {
+        kind       = "aws"
+        account_id = var.expected_account_id
+        region     = var.aws_region
+        authentication = {
+          source        = "instance"
+          principal_arn = aws_iam_role.monitor.arn
+        }
+        log_groups = local.approved_logs
+        folders    = [for prefix in local.evidence_prefixes : "${var.evidence_bucket_name}/${prefix}/"]
+      }
     }
-    bucket                    = var.evidence_bucket_name
-    log_group                 = var.evidence_log_group
-    collection_log_groups     = local.approved_logs
-    cloudtrail_resource_names = var.cloudtrail_resource_names
-    alert_topic_arn           = aws_sns_topic.alerts.arn
-    heartbeat_name            = var.project_name
+    alerts = {
+      connection = "aws"
+      topic_arn  = aws_sns_topic.alerts.arn
+    }
+    heartbeat = {
+      connection = "aws"
+      name       = var.project_name
+    }
   }
 }
 

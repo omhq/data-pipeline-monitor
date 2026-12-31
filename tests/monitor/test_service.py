@@ -1,135 +1,172 @@
 import json
-import shutil
-import tempfile
 import time
 import unittest
-from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from monitor import service
-from monitor.access import load_access
-from observations.configuration import InvalidConfiguration
-from observations.yaml import dump_yaml
+from monitor import events, service
+from nodes.errors import NodeError
 
-ROOT = Path(__file__).resolve().parents[2]
-ACCOUNT = "111111111111"
-ACCESS: dict[str, Any] = {
-    "version": 1,
-    "account_id": ACCOUNT,
-    "region": "us-east-1",
-    "bucket": "example-bucket",
-    "log_group": "/aws/lambda/mock-s3-sqs-lambda-loader",
+from .support import ACCESS, MonitorTestCase, jobs
+
+HEARTBEAT = {
+    **ACCESS,
+    "heartbeat": {"connection": "aws", "name": "my-monitor"},
 }
 
 
-class ServiceTests(unittest.TestCase):
-    def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.config = Path(temporary.name) / "config"
-        self.data = Path(temporary.name) / "data"
-        self.config.mkdir()
-        self.data.mkdir()
-        self.write(ACCESS)
-        shutil.copy(
-            ROOT / "infra/pipelines/s3-sqs-lambda/pipelines.yaml", self.config
-        )
+class ServiceTests(MonitorTestCase):
+    def say(self, seconds_ago: int, **fields: Any) -> None:
+        at_ms = int((time.time() - seconds_ago) * 1000)
+        self.logs.lines.append((at_ms, json.dumps(fields)))
 
-    def write(self, access: dict[str, Any]) -> None:
-        (self.config / "access.yaml").write_bytes(dump_yaml(access))
+    def cycle(self) -> dict[str, Any]:
+        self.service.cycle()
+        return service.read_status(self.data)
 
-    def service(self) -> service.Service:
-        return service.Service(service.load_settings(self.config), self.data)
+    def again(self) -> dict[str, Any]:
+        """Run one more cycle, without waiting to look at the source."""
+        for watch in self.service.watches.values():
+            for state in watch.runner.states.values():
+                state.next_read_ms = 0
 
-    def test_mock_pipeline_configuration_is_ready_to_use(self) -> None:
-        settings = service.load_settings(self.config)
+        return self.cycle()
+
+    def levels(self, **options: Any) -> list[tuple[str, str]]:
+        return [
+            (item["thing"], item["level"])
+            for item in events.read_events(self.data, **options)
+        ]
+
+    def test_nothing_to_follow_is_healthy(self) -> None:
+        self.start()
+        self.assertTrue(self.cycle()["healthy"])
+
+    def test_follows_what_is_live_as_it_changes(self) -> None:
+        self.start()
+        self.say(60, at="start", job="a")
+        self.publish("jobs", jobs())
+        status = self.cycle()
+        self.assertTrue(status["healthy"])
+        self.assertEqual(status["definitions"]["jobs"]["version"], 1)
+        self.assertEqual(self.levels(), [("a", "bad")])
+
+        # The new version remembers what was read, and reports it only once.
+        self.publish("jobs", jobs(otherwise="warning"))
+        self.assertEqual(self.again()["definitions"]["jobs"]["version"], 2)
+        self.assertEqual(self.levels(), [("a", "bad")])
+
+        self.definitions.stop("jobs")
+        self.assertEqual(self.again()["definitions"], {})
+        self.assertEqual(self.levels(), [("a", "bad")])
+
+    def test_events_can_be_filtered(self) -> None:
+        self.start()
+        self.say(60, at="start", job="a")
+        self.say(50, at="start", job="b")
+        self.say(40, at="done", job="b")
+        self.publish("jobs", jobs())
+        self.service.cycle()
         self.assertEqual(
-            settings.access["health_resources"]["pipeline_output"]["prefix"],
-            "output/",
+            self.levels(), [("a", "bad"), ("b", "bad"), ("b", "good")]
         )
         self.assertEqual(
-            list(settings.deliveries["pipelines"]), ["mock_orders"]
+            self.levels(levels=["bad"], current=True), [("a", "bad")]
         )
-        self.assertEqual(list(self.config.iterdir()).__len__(), 2)
+        self.assertEqual(self.levels(thing="b", limit=1), [("b", "good")])
+        self.assertEqual(self.levels(pipeline="other"), [])
 
-    def test_unusable_configuration_is_explained(self) -> None:
-        for change, message in (
-            ({"account_id": 111111111111}, "in quotes"),
-            ({"log_group": "/another/log"}, "does not allow"),
-            ({"alert_topic_arn": "arn:aws:sns:eu-west-1:1:x"}, "SNS topic"),
-            ({"bukcet": "typo"}, "Unknown settings: bukcet"),
+    def test_a_source_that_stays_unreadable_is_an_issue(self) -> None:
+        self.start()
+        self.publish("jobs", jobs())
+        self.publish("others", jobs())
+
+        with patch.object(
+            self.logs, "call", side_effect=NodeError("access_denied", "why")
         ):
-            with self.subTest(change=change):
-                self.write({**ACCESS, **change})
+            self.assertTrue(self.cycle()["healthy"])
+            state = self.service.watches["jobs"].runner.states["app"]
+            assert state.problem_since_ms is not None
+            state.problem_since_ms -= 60_000
+            status = self.again()
 
-                with self.assertRaisesRegex(InvalidConfiguration, message):
-                    service.load_settings(self.config)
-
-        (self.config / "access.yaml").unlink()
-
-        with self.assertRaisesRegex(InvalidConfiguration, "is missing"):
-            service.load_settings(self.config)
-
-    def test_local_sign_in_is_read_from_the_configuration_folder(
-        self,
-    ) -> None:
-        access = load_access(self.config / "access.yaml")
-        self.assertEqual(access["authentication"]["source"], "file")
-        self.assertTrue(access["authentication"]["path"].endswith("aws.json"))
-
-    def test_one_failed_step_does_not_stop_the_others(self) -> None:
-        with (
-            patch.object(
-                service.poll, "run", side_effect=RuntimeError("private")
-            ),
-            patch.object(
-                service.log_rules, "run", return_value={"sources": {}}
-            ) as rules,
-            patch.object(
-                service.pipeline_health,
-                "run",
-                return_value={"check_errors": 1},
-            ) as checks,
-        ):
-            status = self.service().cycle()
-
-        rules.assert_called_once()
-        checks.assert_called_once()
         self.assertEqual(
-            status["issues"], ["collection_failed", "delivery_checks_failed"]
+            status["issues"], ["source_unreadable: jobs.app (access_denied)"]
         )
+        source = status["definitions"]["jobs"]["sources"]["app"]
+        self.assertEqual(source["problem"], "access_denied")
+        self.assertTrue(self.again()["healthy"])
+
+    def test_records_without_an_id_are_shown(self) -> None:
+        self.start()
+        self.say(60, at="start", jobb="typo")
+        self.publish("jobs", jobs())
+        source = self.cycle()["definitions"]["jobs"]["sources"]["app"]
+        self.assertEqual(source["records_without_id"], {"jobs.started": 1})
+
+    def test_one_broken_definition_does_not_stop_another(self) -> None:
+        self.start()
+        self.publish("first", jobs())
+        self.publish("second", jobs())
+        self.say(60, at="start", job="a")
+        self.service.refresh()
+
+        with patch.object(
+            self.service.watches["first"].engine,
+            "check",
+            side_effect=RuntimeError("private"),
+        ):
+            status = self.cycle()
+
+        self.assertEqual(status["issues"], ["checks_of_first_failed"])
+        self.assertEqual(self.levels(), [("a", "bad")])
         self.assertNotIn(
             "private", (self.data / service.STATUS_FILENAME).read_text()
         )
 
+    def test_a_definition_that_lost_its_access_is_refused(self) -> None:
+        self.start()
+        self.publish("jobs", jobs())
+        self.publish("others", jobs())
+        smaller = {**ACCESS["connections"]["aws"], "log_groups": ["/else"]}
+        self.start({"version": 1, "connections": {"aws": smaller}})
+        status = self.cycle()
+        self.assertEqual(
+            status["issues"],
+            ["definition_refused: jobs", "definition_refused: others"],
+        )
+
     def test_heartbeat_reports_health_once_a_minute(self) -> None:
-        self.write({**ACCESS, "heartbeat_name": "data-pipeline-monitor"})
-        running = self.service()
+        self.start(HEARTBEAT)
+        heartbeat = self.access.heartbeat
+        assert heartbeat is not None
 
-        with patch.object(service, "aws", return_value={}) as aws:
-            running.beat()
-            running.beat()
+        with patch.object(
+            heartbeat.connection, "call", return_value={}
+        ) as call:
+            self.service.cycle()
+            self.service.cycle()
 
-        aws.assert_called_once()
-        metric = json.loads(aws.call_args.args[-1])[0]
+        call.assert_called_once()
+        arguments = call.call_args.args[2]
+        metric = json.loads(arguments[1].partition("=")[2])[0]
         self.assertEqual(metric["Value"], 1)
         self.assertEqual(
-            metric["Dimensions"],
-            [{"Name": "Monitor", "Value": "data-pipeline-monitor"}],
+            metric["Dimensions"], [{"Name": "Monitor", "Value": "my-monitor"}]
         )
 
     def test_status_notices_a_stopped_monitor(self) -> None:
         self.assertFalse(service.is_running(self.data))
-        path = self.data / service.STATUS_FILENAME
-        value = {"healthy": True, "issues": [], "completed_at": 0}
-        path.write_text(json.dumps(value))
-        self.assertEqual(
-            service.read_status(self.data)["issues"], ["monitor_stopped"]
-        )
-        path.write_text(json.dumps({**value, "completed_at": time.time()}))
+        self.start()
+        self.service.cycle()
         self.assertTrue(service.is_running(self.data))
         self.assertTrue(service.read_status(self.data)["healthy"])
+
+        with patch.object(service, "STALE_SECONDS", -5):
+            self.assertFalse(service.is_running(self.data))
+            self.assertEqual(
+                service.read_status(self.data)["issues"], ["monitor_stopped"]
+            )
 
 
 if __name__ == "__main__":

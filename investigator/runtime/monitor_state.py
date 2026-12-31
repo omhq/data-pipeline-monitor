@@ -4,8 +4,8 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from monitor import pool, state
-from monitor.configurations import YAML_FILENAME
+from legacy_monitor import pool, state
+from legacy_monitor.configurations import YAML_FILENAME
 
 STATE = state.DIRECTORY
 

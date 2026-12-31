@@ -6,7 +6,7 @@ from pathlib import Path
 
 import yaml
 
-from monitor.pipeline_health.definition import approved_resources
+from legacy_monitor.pipeline_health.definition import approved_resources
 from tool_boundary.catalog import ToolPackages
 from tool_boundary.loader import load_tools
 
@@ -56,7 +56,7 @@ def build_archive(root: Path = PROJECT_ROOT) -> bytes:
         "observations",
         "incidents",
         "investigator",
-        "monitor",
+        "legacy_monitor",
         "tool_boundary",
         "pipeline",
         "evals",

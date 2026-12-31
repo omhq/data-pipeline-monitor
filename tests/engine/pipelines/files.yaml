@@ -1,0 +1,85 @@
+# Files land in storage and must be loaded. A ZIP is unpacked into more files.
+# The field names follow a real loader's logs.
+version: 1
+sources:
+  uploads:
+    node: made_up
+  worker:
+    node: made_up
+
+profiles:
+  file_load:
+    things:
+      file:
+        label: path
+
+    events:
+      landed:
+        source: uploads
+        thing: {file: detail.object.version-id}
+        keep: {path: detail.object.key}
+      loaded:
+        source: worker
+        when: {stage: COMPLETED, snowflake_load: LOADED}
+        thing: {file: version_id}
+        keep: {rows: rows_loaded}
+      unpacked:
+        source: worker
+        when: {stage: COMPLETED, processing_kind: ARCHIVE}
+        thing: {file: version_id}
+        keep: {files: child_count}
+      rejected:
+        source: worker
+        when: {stage: [QUARANTINED, TERMINATED]}
+        thing: {file: version_id}
+
+    links:
+      # The log line names the new file by its path, and the ZIP by its ID.
+      came_out_of:
+        reverse: unpacks_to
+        source: worker
+        when: {stage: CHILD_WRITTEN}
+        from: {file: {path: key}}
+        to: {file: version_id}
+
+    rules:
+      reached_the_end:
+        after: landed
+        expect: [loaded, unpacked]
+        within: 20m
+      not_rejected:
+        never: rejected
+        cleared_by: [loaded, unpacked]
+      has_rows:
+        value: loaded.rows
+        more_than: 0
+        otherwise: warning
+      zip_complete:
+        after: unpacked
+        value: {count: unpacks_to}
+        equals: {value: unpacked.files}
+        within: 5m
+      zip_contents_loaded:
+        after: unpacked
+        every: unpacks_to
+        expect: [loaded, unpacked]
+        within: 30m
+
+pipelines:
+  file_loader:
+    profile: file_load
+    groups:
+      small_files:
+        match: {landed.path: {starts_with: incoming/small/}}
+        rules:
+          usual_size:
+            value: loaded.rows
+            at_most: 1000
+            otherwise: warning
+      slow_files:
+        match: {landed.path: {starts_with: incoming/slow/}}
+        rules:
+          reached_the_end:
+            after: landed
+            expect: [loaded, unpacked]
+            within: 2h

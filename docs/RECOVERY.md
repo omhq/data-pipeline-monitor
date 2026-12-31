@@ -1,7 +1,7 @@
 # Backup and recovery
 
-Restarting or updating keeps your data. Your YAML is on your computer. The server only
-holds the last seven days of logs and events.
+Restarting or updating keeps your data. The server holds your definitions and the last
+seven days of events. Keep a copy of your YAML files too, for example in Git.
 
 ## EC2 backups
 
@@ -16,7 +16,7 @@ python3.14 -m deploy.recovery list --profile YOUR_PROFILE
 ## Restore
 
 You only need this to get old events back. For a new server without them, just
-[install again](SETUP.md#install-or-update-the-monitor).
+[install again](SETUP.md#install-or-update-the-monitor) and publish your definitions.
 
 1. Create a disk from a backup, and wait until it is ready:
 
@@ -53,4 +53,4 @@ docker rm -f data-pipeline-monitor
 docker volume rm data-pipeline-monitor
 ```
 
-Then install again.
+Then install again and publish your definitions.

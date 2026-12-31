@@ -3,7 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from monitor.pipeline_health.evidence import (
+from legacy_monitor.pipeline_health.evidence import (
     EvidenceReader,
     EvidenceUnavailable,
     Target,

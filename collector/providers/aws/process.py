@@ -8,6 +8,8 @@ from typing import Any, NoReturn, Protocol
 
 from collector.execution import CollectionError, Deadline
 
+MAX_OUTPUT_BYTES = 2 * 1024 * 1024
+
 
 def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result = {}
@@ -62,12 +64,13 @@ def run_json(
     command: list[str],
     environment: dict[str, str],
     deadline: Deadline,
+    max_output_bytes: int = MAX_OUTPUT_BYTES,
 ) -> dict[str, Any]:
     """Run an AWS call with bounded time, output, and safe errors."""
     deadline.remaining()
 
     buffers = {"stdout": bytearray(), "stderr": bytearray()}
-    caps = {"stdout": 2 * 1024 * 1024, "stderr": 16 * 1024}
+    caps = {"stdout": max_output_bytes, "stderr": 16 * 1024}
 
     with subprocess.Popen(
         command,
@@ -118,6 +121,7 @@ def run_json(
                     (b"(AccessDenied", "access_denied"),
                     (b"(NoSuchKey)", "not_found"),
                     (b"(ResourceNotFoundException)", "not_found"),
+                    (b"(InvalidObjectState", "archived"),
                     (b"(ExpiredToken", "credentials_expired"),
                     (b"(Throttling", "throttled"),
                 ):

@@ -6,7 +6,7 @@ from investigator.runtime.evidence import SessionEvidenceVerifier
 from investigator.runtime.findings import FindingParser
 from investigator.runtime.launch import run_once, stop_on_disconnect
 from investigator.runtime.sessions import INCIDENT_SOCKET, InvestigationSession
-from monitor.pipeline_health.presentation import describe_observation
+from legacy_monitor.pipeline_health.presentation import describe_observation
 from tool_boundary.catalog import ToolPackages
 
 DEFAULT_OBJECTIVE = "Explain the unmet delivery expectation."

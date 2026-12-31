@@ -17,12 +17,12 @@ from investigator.capabilities.pipeline_health.extension import Extension
 from investigator.capabilities.pipeline_health.tests import (
     test_pipeline_health,
 )
-from monitor.configure import TEMPLATES, configure
-from monitor.definition import compile_definition
-from monitor.pipeline_health.collection import with_collection
-from monitor.pipeline_health.definition import parse
-from monitor.pipeline_health.evaluator import DeliveryChecks
-from monitor.pipeline_health.history import History
+from legacy_monitor.configure import TEMPLATES, configure
+from legacy_monitor.definition import compile_definition
+from legacy_monitor.pipeline_health.collection import with_collection
+from legacy_monitor.pipeline_health.definition import parse
+from legacy_monitor.pipeline_health.evaluator import DeliveryChecks
+from legacy_monitor.pipeline_health.history import History
 from observations import store
 from observations.models import Event
 from observations.subscriptions import manifest

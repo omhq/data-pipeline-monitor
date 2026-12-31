@@ -1,86 +1,114 @@
 import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
-from aws_access.configuration import AccessPolicy, CredentialError
-from observations.configuration import InvalidConfiguration, fields
+from collector.execution import Deadline
+from nodes.connections import Aws, Connections
+from nodes.registry import CONNECTIONS
+from observations.configuration import InvalidConfiguration, fields, within
 from observations.yaml import load_yaml
 
-ACCESS_FILENAME = "access.yaml"
-CREDENTIALS_FILENAME = "aws.json"
-REQUIRED = {"version", "account_id", "region", "bucket", "log_group"}
-OPTIONAL = {
-    "alert_topic_arn",
-    "authentication",
-    "cloudtrail_resource_names",
-    "collection_log_groups",
-    "health_resources",
-    "heartbeat_name",
-}
-FOLDERS = {"pipeline_input": "input/", "pipeline_output": "output/"}
+FILENAME = "access.yaml"
+SEND_SECONDS = 40
 
 
-def load_access(path: Path) -> dict[str, Any]:
-    """Read what the monitor may use, filling in the usual S3 folders."""
-    access = fields(load_yaml(path), REQUIRED, OPTIONAL)
+@dataclass(frozen=True)
+class Topic:
+    """Where alerts go. Amazon SNS turns each one into an email."""
 
-    if type(access["version"]) is not int or access["version"] != 1:
-        raise InvalidConfiguration(f"{ACCESS_FILENAME} requires version 1")
+    connection: Aws
+    arn: str
 
-    authentication = access.get("authentication", {})
-
-    if type(authentication) is not dict:
-        raise InvalidConfiguration("authentication needs named settings")
-    if "source" not in authentication:
-        authentication = {
-            "source": "file",
-            "path": str(path.parent.resolve() / CREDENTIALS_FILENAME),
-            **authentication,
-        }
-
-    access = {**access, "authentication": authentication}
-    access.setdefault(
-        "health_resources",
-        {
-            name: {
-                "adapter": "s3_object",
-                "bucket": access["bucket"],
-                "region": access["region"],
-                "prefix": prefix,
-            }
-            for name, prefix in FOLDERS.items()
-        },
-    )
-
-    try:
-        AccessPolicy.load(access)
-    except CredentialError:
-        raise InvalidConfiguration(
-            f"{ACCESS_FILENAME}: check account_id (12 digits, in quotes), "
-            "region, and authentication"
-        ) from None
-
-    topic = access.get("alert_topic_arn")
-
-    if topic is not None and (
-        type(topic) is not str
-        or not re.fullmatch(
-            rf"arn:aws:sns:{access['region']}:{access['account_id']}:"
-            r"[A-Za-z0-9_-]{1,256}",
-            topic,
-        )
-    ):
-        raise InvalidConfiguration(
-            "alert_topic_arn must be an SNS topic in the same account "
-            "and region"
+    def publish(self, subject: str, message: str) -> None:
+        self.connection.call(
+            "sns",
+            "publish",
+            [
+                f"--topic-arn={self.arn}",
+                f"--subject={subject}",
+                f"--message={message}",
+            ],
+            Deadline(SEND_SECONDS),
         )
 
-    heartbeat = access.get("heartbeat_name")
 
-    if heartbeat is not None and (
-        type(heartbeat) is not str
-        or not re.fullmatch(r"[a-z][a-z0-9-]{2,39}", heartbeat)
+@dataclass(frozen=True)
+class Heartbeat:
+    """How AWS knows that the monitor is alive and well."""
+
+    connection: Aws
+    name: str
+
+
+@dataclass(frozen=True)
+class Access:
+    """What a person has approved. The monitor can never change it."""
+
+    connections: Connections
+    topic: Topic | None = None
+    heartbeat: Heartbeat | None = None
+
+
+def aws_connection(connections: Connections, name: object) -> Aws:
+    found = connections.get(name, Aws)
+    assert isinstance(found, Aws)
+    return found
+
+
+def parse_topic(value: object, connections: Connections) -> Topic:
+    raw = fields(value, {"connection", "topic_arn"})
+    connection = aws_connection(connections, raw["connection"])
+    region = connection.setting["region"]
+    account = connection.setting["account_id"]
+    arn = raw["topic_arn"]
+
+    if type(arn) is not str or not re.fullmatch(
+        rf"arn:aws:sns:{region}:{account}:[A-Za-z0-9_-]{{1,256}}", arn
     ):
-        raise InvalidConfiguration("Invalid heartbeat_name")
+        raise InvalidConfiguration(
+            "topic_arn must be an SNS topic in the connection's account and "
+            "region"
+        )
 
-    return access
+    return Topic(connection, arn)
+
+
+def parse_heartbeat(value: object, connections: Connections) -> Heartbeat:
+    raw = fields(value, {"connection", "name"})
+    name = raw["name"]
+
+    if type(name) is not str or not re.fullmatch(
+        r"[a-z][a-z0-9-]{2,39}", name
+    ):
+        raise InvalidConfiguration("name needs 3 to 40 of a-z, 0-9, and -")
+
+    return Heartbeat(aws_connection(connections, raw["connection"]), name)
+
+
+def load_access(directory: Path) -> Access:
+    path = directory / FILENAME
+
+    if not path.is_file():
+        raise InvalidConfiguration(f"{FILENAME} is missing")
+
+    with within(FILENAME):
+        raw = fields(
+            load_yaml(path),
+            {"version", "connections"},
+            {"alerts", "heartbeat"},
+        )
+        connections = Connections.parse(
+            {"version": raw["version"], "connections": raw["connections"]},
+            CONNECTIONS,
+        )
+        topic = heartbeat = None
+
+        if "alerts" in raw:
+            with within("alerts"):
+                topic = parse_topic(raw["alerts"], connections)
+
+        if "heartbeat" in raw:
+            with within("heartbeat"):
+                heartbeat = parse_heartbeat(raw["heartbeat"], connections)
+
+        return Access(connections, topic, heartbeat)

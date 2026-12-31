@@ -99,19 +99,8 @@ variable "evidence_log_group" {
   }
 }
 
-variable "cloudtrail_resource_names" {
-  description = "Exact CloudTrail ResourceName values approved for collection."
-  type        = list(string)
-  default     = []
-
-  validation {
-    condition     = length(var.cloudtrail_resource_names) <= 50 && length(distinct(var.cloudtrail_resource_names)) == length(var.cloudtrail_resource_names) && alltrue([for name in var.cloudtrail_resource_names : length(trimspace(name)) > 0])
-    error_message = "Supply at most fifty unique, nonempty resource names."
-  }
-}
-
 variable "collection_log_groups" {
-  description = "Additional literal CloudWatch groups approved for shared collection in the configured account and region."
+  description = "Additional literal CloudWatch groups the monitor may read."
   type        = list(string)
   default     = []
 

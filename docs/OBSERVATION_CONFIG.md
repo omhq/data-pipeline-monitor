@@ -1,10 +1,13 @@
-# Configuration
+# Hermes checks
 
-One file, `pipelines.yaml`, tells Data Pipeline Monitor what healthy looks like. It
-lives in `.local/monitor/config/` on your computer.
+This is an older format. Only the optional [Hermes agent](SETUP.md#hermes) uses it, until
+it moves to the new events. For the monitor itself, see
+[describe a pipeline](ENGINE.md).
 
-After any change, run `make restart`, or `make deploy` for the EC2 server. Your file is
-checked first. If there is a mistake, the old settings keep running.
+One file, `pipelines.yaml`, tells Hermes what healthy looks like. After any change, open
+the Hermes container with `make hermes-shell` and run
+`sudo labctl restart --pipelines /path/to/pipelines.yaml` there. Your file is checked
+first.
 
 ## A full example
 
@@ -161,8 +164,8 @@ your data.
 
 ### Every-minute example
 
-The [mock pipeline](SETUP.md#add-the-mock-pipeline) names each file with a hash of its
-scheduled time:
+This is for a pipeline that names each file with a hash of its
+scheduled time, like the [mock pipeline](SETUP.md#add-the-mock-pipeline):
 
 ```yaml
 version: 1
@@ -235,9 +238,6 @@ Logs can be slow, so it waits one more minute before deciding. Change that with
 - `contains` is case-sensitive. `regex` uses Python patterns.
 
 If two pipelines share a log, each one gets its own events.
-
-To test a problem without waiting, see
-[change what is monitored](OPERATIONS.md#change-what-is-monitored).
 
 ## Notes for Hermes
 

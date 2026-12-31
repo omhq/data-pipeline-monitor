@@ -12,16 +12,16 @@ import yaml
 
 from collector.definition import feeds
 from investigator.runtime import monitor_state, reset_collector
-from monitor import pool
-from monitor.configurations import (
+from legacy_monitor import pool
+from legacy_monitor.configurations import (
     COMPILED_FILENAMES,
     LOG_RULES_FILENAME,
     PIPELINE_HEALTH_FILENAME,
     YAML_FILENAME,
 )
-from monitor.configure import TEMPLATES, configure
-from monitor.definition import compile_definition
-from monitor.log_rules.consumer import consume
+from legacy_monitor.configure import TEMPLATES, configure
+from legacy_monitor.definition import compile_definition
+from legacy_monitor.log_rules.consumer import consume
 from observations import store
 from observations.configuration import InvalidConfiguration
 from observations.models import Event

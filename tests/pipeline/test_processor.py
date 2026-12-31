@@ -14,11 +14,11 @@ from evals.pipeline_fixtures import (
 )
 from incidents.database import connect
 from investigator.intake import publish_event
-from monitor.configure import TEMPLATES
-from monitor.definition import compile_definition
-from monitor.log_rules.definition import flatten
-from monitor.log_rules.detection import detect
-from monitor.log_rules.matching import Matcher
+from legacy_monitor.configure import TEMPLATES
+from legacy_monitor.definition import compile_definition
+from legacy_monitor.log_rules.definition import flatten
+from legacy_monitor.log_rules.detection import detect
+from legacy_monitor.log_rules.matching import Matcher
 from observations.yaml import load_yaml
 from pipeline.processor.handler import handler
 from pipeline.processor.processing import (
