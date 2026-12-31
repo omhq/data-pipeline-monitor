@@ -1,27 +1,48 @@
 # Data Pipeline Monitor
 
-Lightweight data observability for AWS pipelines.
+Know when your data is late, missing, or wrong.
 
-Data Pipeline Monitor watches your data pipelines and tells you when something looks
-wrong. You describe a healthy pipeline in YAML. It follows each file, order, or report
-through your logs, S3 files, and databases, and records what it finds:
-
-- **good**: it arrived and looks right
-- **warning**: something looks off, or could not be checked
-- **bad**: it is late, missing, or wrong, or a step failed
-
-It can email you when data is bad. You don't need to change your pipelines.
+Data Pipeline Monitor follows each file, order, or report through your pipeline, from
+where it starts to where it should end up. You describe what healthy looks like in
+YAML. You don't need to change your pipelines.
 
 ```mermaid
-flowchart LR
-    aws["Your logs, files,<br/>and databases"] --> engine["Data Pipeline Monitor"]
-    yaml["Your YAML"] --> engine
-    engine --> events["Good, warning,<br/>and bad events"]
-    events --> email["Email alerts"]
+flowchart TB
+    subgraph places["Where your data leaves a trace"]
+        direction TB
+        logs["Logs"]
+        files["S3 files"]
+        databases["Databases"]
+        code["Your own code"]
+    end
+
+    author["You or an AI"] -->|"draft, try, publish"| definition["Definition<br/>(YAML)"]
+    places -->|"nodes read records"| engine["Engine<br/>follows each thing<br/>and checks your rules"]
+    definition -->|"what healthy looks like"| engine
+    engine --> events["Events<br/>good, warning, or bad"]
+    events --> commands["make events"]
+    events -->|"only bad and fixed"| email["Email"]
 ```
 
-Hermes, an optional AI agent, can investigate problems and suggest what to do next. For
-now it [runs separately](docs/SETUP.md#hermes), with older checks of its own.
+- **Nodes** read one kind of place each, and turn what they find into records. You can
+  add your own.
+- The **engine** connects the records about the same thing, even when it splits or
+  merges. It knows nothing about AWS or files, so a new pipeline needs new YAML, not
+  a new engine.
+- **Events** say what it found:
+
+| Event | Meaning |
+| --- | --- |
+| good | It arrived and looks right |
+| warning | Something looks off, or could not be checked |
+| bad | It is late, missing, or wrong, or a step failed |
+
+For example, this says that every file must be loaded within 20 minutes:
+
+```yaml
+rules:
+  reached_the_end: {after: landed, expect: loaded, within: 20m}
+```
 
 ## Quick start
 
@@ -68,6 +89,9 @@ make events
 - [Backup and recovery](docs/RECOVERY.md): save, restore, and upgrade
 - [Hermes checks](docs/OBSERVATION_CONFIG.md): the older YAML that Hermes still uses
 - [Testing Hermes](docs/EVALUATION.md): try it on known failures
+
+Hermes is an optional AI agent that investigates problems. For now it
+[runs separately](docs/SETUP.md#hermes), with older checks of its own.
 
 ## Development
 
