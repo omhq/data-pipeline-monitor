@@ -10,6 +10,10 @@
 !observations/**
 !engine/
 !engine/**
+!connectors/
+!connectors/**
+!readers/
+!readers/**
 !nodes/
 !nodes/**
 !incidents/

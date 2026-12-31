@@ -1,13 +1,13 @@
 # No files. An order message becomes shipments (split), and a day of orders
 # becomes one report (merge). A second report names no orders (lost ID).
 version: 1
-sources:
+nodes:
   queue:
-    node: made_up
+    made_up: true
   database:
-    node: made_up
+    made_up: true
   clock:
-    node: made_up
+    made_up: true
 
 pipelines:
   orders:
@@ -20,47 +20,47 @@ pipelines:
 
     events:
       placed:
-        source: queue
+        node: queue
         when: {type: order_placed}
         thing: {order: order.id}
         keep: {items: order.items, amount: order.amount}
       shipped:
-        source: database
+        node: database
         when: {table: shipments}
         thing: {shipment: shipment_id}
         keep: {items: item_count}
       delivered:
-        source: queue
+        node: queue
         when: {type: delivered}
         thing: {shipment: shipment}
       reported:
-        source: database
+        node: database
         when: {table: reports}
         thing: {report: [region, day]}
         keep: {orders: order_count, amount: total}
       summarized:
-        source: database
+        node: database
         when: {table: summaries}
         thing: {summary: day}
         keep: {orders: order_count}
       day_ended:
-        source: clock
+        node: clock
         thing: {day: day}
       day_summarized:
-        source: database
+        node: database
         when: {table: summaries}
         thing: {day: day}
 
     links:
       ships_in:
         reverse: ships
-        source: database
+        node: database
         when: {table: shipments}
         from: {order: order_id}
         to: {shipment: shipment_id}
       counted_in:
         reverse: counts
-        source: database
+        node: database
         when: {table: report_orders}
         from: {order: order_id}
         to: {report: [region, day]}

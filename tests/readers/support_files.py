@@ -3,9 +3,12 @@ from pathlib import Path
 from typing import Any
 
 from collector.execution import Deadline
-from nodes.connections import Aws, Connections
-from nodes.errors import NodeError
-from nodes.times import iso
+from connectors.approved import Approved
+from connectors.aws import Aws
+from connectors.errors import ReadError
+from readers.times import iso
+
+from .support import replace
 
 PAGE = 2
 
@@ -25,11 +28,11 @@ class FakeFiles(Aws):
     opened: list[str]
 
     @classmethod
-    def replace_in(cls, found: Connections, name: str) -> FakeFiles:
-        fake = cls(found.connections[name].setting)
+    def replace_in(cls, found: Approved, name: str) -> FakeFiles:
+        fake = cls(found.connectors[name].setting)
         fake.files = {}
         fake.opened = []
-        found.connections = {**found.connections, name: fake}
+        replace(found, name, fake)
         return fake
 
     def store(
@@ -55,9 +58,9 @@ class FakeFiles(Aws):
         found = self.files[given["key"]]
 
         if found.archived:
-            raise NodeError("archived")
+            raise ReadError("archived")
         if found.etag != given["if-match"]:
-            raise NodeError("aws_failure")
+            raise ReadError("aws_failure")
 
         self.opened.append(given["key"])
         Path(arguments[-1]).write_bytes(found.body)

@@ -7,15 +7,16 @@ from itertools import islice
 from typing import Any
 
 from collector.execution import CollectionError, Deadline
+from connectors.approved import Approved
+from connectors.errors import ReadError
 from engine.definition import Definition, parse
 from engine.engine import Engine
 from engine.store import Store
 from observations.configuration import InvalidConfiguration
+from readers.base import Span
+from readers.registry import READERS
 
-from .base import Span
-from .connections import Connections
-from .errors import NodeError
-from .registry import CONNECTIONS, NODES, create_nodes
+from .node import create_nodes, describe_reader
 from .runner import READ_SECONDS, Runner
 
 MAX_FINDINGS = 200
@@ -29,29 +30,21 @@ class Workbench:
     where it is, and nothing here changes a running monitor.
     """
 
-    def __init__(self, connections: Connections) -> None:
-        self.connections = connections
+    def __init__(self, approved: Approved) -> None:
+        self.approved = approved
 
     def describe(self) -> dict[str, Any]:
-        """List the kinds of node, and the connections they may use."""
-        nodes = []
-
-        for node in NODES.values():
-            kinds = [
-                kind
-                for kind, connection in CONNECTIONS.items()
-                if node.connection_type is not None
-                and issubclass(connection, node.connection_type)
-            ]
-            nodes.append({**node.describe(), "connection": kinds})
-
-        return {"nodes": nodes, "connections": self.connections.describe()}
+        """List the ways to read, and the connectors they may use."""
+        return {
+            "readers": [describe_reader(item) for item in READERS.values()],
+            **self.approved.describe(),
+        }
 
     def check(self, value: object) -> dict[str, Any]:
         """Say whether a definition is valid, or what is wrong and where."""
         try:
             definition = parse(value)
-            create_nodes(definition.sources, self.connections)
+            create_nodes(definition.nodes, self.approved)
         except InvalidConfiguration as error:
             return {"valid": False, "problem": str(error)}
 
@@ -59,21 +52,28 @@ class Workbench:
 
     def sample(
         self,
-        source: Mapping[str, Any],
+        node: Mapping[str, Any],
         start_ms: int,
         end_ms: int,
         limit: int = 10,
     ) -> dict[str, Any]:
-        """Read a few records from one source, before writing any rules."""
+        """Read a few records from one node, before writing any rules."""
         try:
-            nodes = create_nodes({"sample": source}, self.connections)
+            nodes = create_nodes({"sample": node}, self.approved)
+            made = nodes["sample"]
+
+            if made.setting["window"]:
+                # A total only means something for a whole window.
+                end_ms = made.read_through(end_ms)
+                start_ms = end_ms - made.setting["window"]
+
             span = Span(start_ms, end_ms, Deadline(READ_SECONDS))
-            records = nodes["sample"].records(span)
+            records = made.records(span)
             found = [asdict(item) for item in islice(records, limit)]
         except (
             InvalidConfiguration,
             KeyError,
-            NodeError,
+            ReadError,
             CollectionError,
         ) as error:
             return {"problem": explain(error)}
@@ -94,7 +94,7 @@ class Workbench:
         """
         try:
             definition = parse(value)
-            nodes = create_nodes(definition.sources, self.connections)
+            nodes = create_nodes(definition.nodes, self.approved)
         except InvalidConfiguration as error:
             return {"problem": explain(error)}
 
@@ -124,9 +124,10 @@ class Workbench:
 
             return {
                 "complete": all(
-                    store.progress().get(name) == end_ms - 1 for name in nodes
+                    store.progress().get(name) == node.read_through(end_ms) - 1
+                    for name, node in nodes.items()
                 ),
-                "sources": {
+                "nodes": {
                     name: {
                         "problem": state.problem,
                         "hint": state.hint,
@@ -159,7 +160,7 @@ def seen(definition: Definition, store: Store) -> dict[str, int]:
 
 
 def explain(error: Exception) -> str:
-    if isinstance(error, NodeError):
+    if isinstance(error, ReadError):
         return f"{error.code}: {error.hint}" if error.hint else error.code
     if isinstance(error, KeyError):
         return f"Missing setting: {error.args[0]}"

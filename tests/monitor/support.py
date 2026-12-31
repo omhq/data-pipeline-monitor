@@ -8,20 +8,19 @@ from monitor.definitions import Definitions
 from monitor.service import Service
 from nodes.workbench import Workbench
 from observations.yaml import dump_yaml
-from tests.nodes.support import AWS, FakeLogs
+from tests.readers.support import AWS, FakeLogs
 
-ACCESS: dict[str, Any] = {"version": 1, "connections": {"aws": AWS}}
+ACCESS: dict[str, Any] = {"version": 1, "connectors": {"aws": AWS}}
 
 
 def jobs(**rule: Any) -> str:
     """A definition that says every started job must finish at once."""
     value = {
         "version": 1,
-        "sources": {
+        "nodes": {
             "app": {
-                "node": "cloudwatch_logs",
-                "connection": "aws",
-                "log_group": "/app",
+                "connector": "aws",
+                "cloudwatch_logs": "/app",
                 "delay": "0s",
                 "every": "1s",
             }
@@ -31,12 +30,12 @@ def jobs(**rule: Any) -> str:
                 "things": {"job": {}},
                 "events": {
                     "started": {
-                        "source": "app",
+                        "node": "app",
                         "when": {"at": "start"},
                         "thing": {"job": "job"},
                     },
                     "done": {
-                        "source": "app",
+                        "node": "app",
                         "when": {"at": "done"},
                         "thing": {"job": "job"},
                     },
@@ -72,9 +71,9 @@ class MonitorTestCase(unittest.TestCase):
     def start(self, access: dict[str, Any] = ACCESS) -> None:
         self.write(access)
         self.access = load_access(self.config)
-        self.logs = FakeLogs.replace_in(self.access.connections, "aws", [])
+        self.logs = FakeLogs.replace_in(self.access.approved, "aws", [])
         self.definitions = Definitions(
-            self.data, Workbench(self.access.connections)
+            self.data, Workbench(self.access.approved)
         )
         self.addCleanup(self.definitions.close)
         self.service = Service(self.access, self.definitions, self.data)

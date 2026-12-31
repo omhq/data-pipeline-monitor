@@ -11,7 +11,7 @@ or anything else with an ID. It tells you when one is late, missing, or wrong.
 
 | Word | Meaning | Example |
 | --- | --- | --- |
-| Source | A place that gives you records | A log group, a database table |
+| Node | A place that says what happened | A log group, a database table |
 | Thing | Anything with an ID | A file, an order, a report |
 | Event | Something that happened to a thing | The file landed |
 | Link | A record that names two things | This file came out of that ZIP |
@@ -24,15 +24,13 @@ so a new kind of pipeline needs new YAML and no new code.
 
 ```yaml
 version: 1
-sources:
+nodes:
   uploads:
-    node: cloudwatch_logs       # see NODES.md for its settings
-    connection: my_aws
-    log_group: /app/uploads
+    connector: my_aws                # see NODES.md
+    cloudwatch_logs: /app/uploads
   worker:
-    node: cloudwatch_logs
-    connection: my_aws
-    log_group: /app/worker
+    connector: my_aws
+    cloudwatch_logs: /app/worker
 
 pipelines:
   file_loader:
@@ -41,11 +39,11 @@ pipelines:
 
     events:
       landed:
-        source: uploads
+        node: uploads
         thing: {file: version}      # the field that holds the ID
         keep: {path: key}           # values to remember
       loaded:
-        source: worker
+        node: worker
         when: {stage: COMPLETED}
         thing: {file: version_id}   # the same ID under another name
         keep: {rows: rows_loaded}
@@ -89,7 +87,7 @@ A thing never changes its ID. Something made from it is a new thing with a link.
 links:
   came_out_of:
     reverse: unpacks_to
-    source: worker
+    node: worker
     when: {stage: CHILD_WRITTEN}
     from: {file: {path: key}}   # found by a value it kept, not by its ID
     to: {file: version_id}
@@ -104,6 +102,49 @@ rules:
 
 Follow a link backwards by its `reverse` name. Follow several with a list, such
 as `every: [counts, ships_in]`.
+
+## Compare totals
+
+When you can't follow each message or row, compare how many there were. Here the thing
+is a time window:
+
+```yaml
+version: 1
+nodes:
+  queue:
+    connector: my_aws
+    command: >-
+      cloudwatch get-metric-statistics --namespace AWS/SQS
+      --metric-name NumberOfMessagesSent --dimensions Name=QueueName,Value=orders
+      --start-time :start --end-time :end --period 21600 --statistics Sum
+    records: Datapoints
+    time: end
+    window: 6h
+    delay: 10m
+  warehouse:
+    connector: warehouse
+    sql: |
+      SELECT count(*) AS total FROM shop.orders
+      WHERE created_at >= :start AND created_at < :end
+    time: end
+    window: 6h
+    delay: 1h          # how long loading may take
+
+pipelines:
+  order_totals:
+    things:
+      window: {}
+    events:
+      sent: {node: queue, thing: {window: window}, keep: {messages: Sum}}
+      loaded: {node: warehouse, thing: {window: window}, keep: {rows: total}}
+    rules:
+      enough_sent: {value: sent.messages, at_least: 1000, otherwise: warning}
+      all_loaded: {value: loaded.rows, equals: {value: sent.messages}}
+```
+
+Each total is read once, after its window has ended and its `delay` has passed. This shows
+that the numbers differ, but not which message was lost. A queue can also count a message
+twice when it was sent twice.
 
 ## Reuse
 
@@ -125,7 +166,7 @@ The first group that matches wins.
 ## What you can count on
 
 - The same records and YAML give the same answers, in any order.
-- Nothing is called missing until every source the rule needs has been read past
+- Nothing is called missing until every node the rule needs has been read past
   the deadline.
 - If a record arrives late and changes an answer, you are told.
 - After you edit the YAML, only open and new things are checked again.

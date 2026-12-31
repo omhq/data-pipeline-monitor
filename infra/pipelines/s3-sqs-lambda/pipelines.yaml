@@ -1,22 +1,18 @@
 version: 1
 
-sources:
+nodes:
   # A file is due every minute. Its ID is a hash of that minute.
   timetable:
-    node: schedule
-    repeat: 1m
+    schedule: 1m
     hash: 24
 
   loader_logs:
-    node: cloudwatch_logs
-    connection: aws
-    log_group: /aws/lambda/mock-s3-sqs-lambda-loader
+    connector: aws
+    cloudwatch_logs: /aws/lambda/mock-s3-sqs-lambda-loader
 
   orders_files:
-    node: s3_files
-    connection: aws
-    bucket: mock-s3-sqs-lambda-YOUR_ACCOUNT_ID-us-east-1
-    file: "output/{delivery}.json"
+    connector: aws
+    s3_files: "mock-s3-sqs-lambda-YOUR_ACCOUNT_ID-us-east-1/output/{delivery}.json"
     open: json
     columns:
       record_id: whole_number
@@ -29,10 +25,8 @@ sources:
       archive: {type: boolean, optional: true}
 
   summary_files:
-    node: s3_files
-    connection: aws
-    bucket: mock-s3-sqs-lambda-YOUR_ACCOUNT_ID-us-east-1
-    file: "output/summaries/{delivery}.csv"
+    connector: aws
+    s3_files: "mock-s3-sqs-lambda-YOUR_ACCOUNT_ID-us-east-1/output/summaries/{delivery}.csv"
     open: csv
     columns:
       region: text
@@ -46,27 +40,27 @@ pipelines:
 
     events:
       due:
-        source: timetable
+        node: timetable
         thing: {delivery: name}
         keep: {due_at: time}
       loaded:
-        source: loader_logs
+        node: loader_logs
         when: {event: output_written}
         thing: {delivery: run_id}
       failed:
-        source: loader_logs
+        node: loader_logs
         when: {event: step_failed}
         thing: {delivery: run_id}
       negative_amount:
-        source: loader_logs
+        node: loader_logs
         when: {event: suspicious_amount}
         thing: {delivery: run_id}
       orders_stored:
-        source: orders_files
+        node: orders_files
         thing: {delivery: delivery}
         keep: {rows: rows, problem: problem}
       summary_stored:
-        source: summary_files
+        node: summary_files
         thing: {delivery: delivery}
         keep: {rows: rows, problem: problem}
 

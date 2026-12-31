@@ -4,14 +4,14 @@ import unittest
 from typing import Any
 from unittest.mock import patch
 
+from connectors.errors import ReadError
 from monitor import events, service
-from nodes.errors import NodeError
 
 from .support import ACCESS, MonitorTestCase, jobs
 
 HEARTBEAT = {
     **ACCESS,
-    "heartbeat": {"connection": "aws", "name": "my-monitor"},
+    "heartbeat": {"connector": "aws", "name": "my-monitor"},
 }
 
 
@@ -82,7 +82,7 @@ class ServiceTests(MonitorTestCase):
         self.publish("others", jobs())
 
         with patch.object(
-            self.logs, "call", side_effect=NodeError("access_denied", "why")
+            self.logs, "call", side_effect=ReadError("access_denied", "why")
         ):
             self.assertTrue(self.cycle()["healthy"])
             state = self.service.watches["jobs"].runner.states["app"]
@@ -91,18 +91,18 @@ class ServiceTests(MonitorTestCase):
             status = self.again()
 
         self.assertEqual(
-            status["issues"], ["source_unreadable: jobs.app (access_denied)"]
+            status["issues"], ["node_unreadable: jobs.app (access_denied)"]
         )
-        source = status["definitions"]["jobs"]["sources"]["app"]
-        self.assertEqual(source["problem"], "access_denied")
+        node = status["definitions"]["jobs"]["nodes"]["app"]
+        self.assertEqual(node["problem"], "access_denied")
         self.assertTrue(self.again()["healthy"])
 
     def test_records_without_an_id_are_shown(self) -> None:
         self.start()
         self.say(60, at="start", jobb="typo")
         self.publish("jobs", jobs())
-        source = self.cycle()["definitions"]["jobs"]["sources"]["app"]
-        self.assertEqual(source["records_without_id"], {"jobs.started": 1})
+        node = self.cycle()["definitions"]["jobs"]["nodes"]["app"]
+        self.assertEqual(node["records_without_id"], {"jobs.started": 1})
 
     def test_one_broken_definition_does_not_stop_another(self) -> None:
         self.start()
@@ -128,8 +128,8 @@ class ServiceTests(MonitorTestCase):
         self.start()
         self.publish("jobs", jobs())
         self.publish("others", jobs())
-        smaller = {**ACCESS["connections"]["aws"], "log_groups": ["/else"]}
-        self.start({"version": 1, "connections": {"aws": smaller}})
+        smaller = {**ACCESS["connectors"]["aws"], "log_groups": ["/else"]}
+        self.start({"version": 1, "connectors": {"aws": smaller}})
         status = self.cycle()
         self.assertEqual(
             status["issues"],
@@ -142,7 +142,7 @@ class ServiceTests(MonitorTestCase):
         assert heartbeat is not None
 
         with patch.object(
-            heartbeat.connection, "call", return_value={}
+            heartbeat.connector, "call", return_value={}
         ) as call:
             self.service.cycle()
             self.service.cycle()

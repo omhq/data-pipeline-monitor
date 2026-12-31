@@ -8,11 +8,15 @@ the user's current instructions take precedence.
 - The product is a pipeline monitoring engine: YAML describes a healthy pipeline
   and the engine emits good, warning, and bad events. Hermes is an optional
   reader of that event pool.
-- Keep `engine/`, `nodes/`, `monitor/`, `collector/`, `observations/`,
-  `aws_access/`, and `deploy/` free of `incidents`, `tool_boundary`,
-  `investigator`, and `legacy_monitor` imports. `legacy_monitor/` holds older
-  checks that only Hermes uses. Keep `engine/` free of any source or provider.
-  Installing, running, and operating the engine must not need Hermes or its
+- Keep `engine/`, `connectors/`, `readers/`, `nodes/`, `monitor/`,
+  `collector/`, `observations/`, `aws_access/`, and `deploy/` free of
+  `incidents`, `tool_boundary`, `investigator`, and `legacy_monitor` imports.
+  `legacy_monitor/` holds older checks that only Hermes uses. Keep `engine/`
+  free of any place or provider.
+- A connector says where and with what access, a reader says how to ask, and a
+  node is only configuration that names them. A new system is a connector and a
+  new way of asking is a reader. Never add a kind of node.
+- Installing, running, and operating the engine must not need Hermes or its
   containers.
 - Build reproducible examples for failed, late, missing, or incorrect
   data, pipeline failures, and unavailable dependencies. Follow related

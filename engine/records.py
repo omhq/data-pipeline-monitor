@@ -14,7 +14,7 @@ LEVELS: tuple[Level, ...] = ("good", "warning", "bad")
 
 @dataclass(frozen=True)
 class Record:
-    """One thing a source said, in the only shape the engine understands."""
+    """One thing a node said, in the only shape the engine understands."""
 
     identifier: str
     time_ms: int
@@ -23,14 +23,14 @@ class Record:
 
 @dataclass(frozen=True)
 class Batch:
-    """Records from one source, and how far that source has been read.
+    """Records from one node, and how far that node has been read.
 
     ``complete_through_ms`` promises that no older record is still to come.
-    Nothing is called missing until every source involved has passed its
+    Nothing is called missing until every node involved has passed its
     deadline.
     """
 
-    source: str
+    node: str
     records: tuple[Record, ...] = ()
     complete_through_ms: int | None = None
 

@@ -3,8 +3,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from collector.execution import Deadline
-from nodes.connections import Aws, Connections
-from nodes.registry import CONNECTIONS
+from connectors.approved import Approved
+from connectors.aws import Aws
 from observations.configuration import InvalidConfiguration, fields, within
 from observations.yaml import load_yaml
 
@@ -16,11 +16,11 @@ SEND_SECONDS = 40
 class Topic:
     """Where alerts go. Amazon SNS turns each one into an email."""
 
-    connection: Aws
+    connector: Aws
     arn: str
 
     def publish(self, subject: str, message: str) -> None:
-        self.connection.call(
+        self.connector.call(
             "sns",
             "publish",
             [
@@ -36,7 +36,7 @@ class Topic:
 class Heartbeat:
     """How AWS knows that the monitor is alive and well."""
 
-    connection: Aws
+    connector: Aws
     name: str
 
 
@@ -44,37 +44,31 @@ class Heartbeat:
 class Access:
     """What a person has approved. The monitor can never change it."""
 
-    connections: Connections
+    approved: Approved
     topic: Topic | None = None
     heartbeat: Heartbeat | None = None
 
 
-def aws_connection(connections: Connections, name: object) -> Aws:
-    found = connections.get(name, Aws)
-    assert isinstance(found, Aws)
-    return found
-
-
-def parse_topic(value: object, connections: Connections) -> Topic:
-    raw = fields(value, {"connection", "topic_arn"})
-    connection = aws_connection(connections, raw["connection"])
-    region = connection.setting["region"]
-    account = connection.setting["account_id"]
+def parse_topic(value: object, approved: Approved) -> Topic:
+    raw = fields(value, {"connector", "topic_arn"})
+    connector = approved.connector(raw["connector"], Aws)
+    region = connector.setting["region"]
+    account = connector.setting["account_id"]
     arn = raw["topic_arn"]
 
     if type(arn) is not str or not re.fullmatch(
         rf"arn:aws:sns:{region}:{account}:[A-Za-z0-9_-]{{1,256}}", arn
     ):
         raise InvalidConfiguration(
-            "topic_arn must be an SNS topic in the connection's account and "
+            "topic_arn must be an SNS topic in the connector's account and "
             "region"
         )
 
-    return Topic(connection, arn)
+    return Topic(connector, arn)
 
 
-def parse_heartbeat(value: object, connections: Connections) -> Heartbeat:
-    raw = fields(value, {"connection", "name"})
+def parse_heartbeat(value: object, approved: Approved) -> Heartbeat:
+    raw = fields(value, {"connector", "name"})
     name = raw["name"]
 
     if type(name) is not str or not re.fullmatch(
@@ -82,7 +76,7 @@ def parse_heartbeat(value: object, connections: Connections) -> Heartbeat:
     ):
         raise InvalidConfiguration("name needs 3 to 40 of a-z, 0-9, and -")
 
-    return Heartbeat(aws_connection(connections, raw["connection"]), name)
+    return Heartbeat(approved.connector(raw["connector"], Aws), name)
 
 
 def load_access(directory: Path) -> Access:
@@ -94,21 +88,22 @@ def load_access(directory: Path) -> Access:
     with within(FILENAME):
         raw = fields(
             load_yaml(path),
-            {"version", "connections"},
-            {"alerts", "heartbeat"},
+            {"version", "connectors"},
+            {"code", "alerts", "heartbeat"},
         )
-        connections = Connections.parse(
-            {"version": raw["version"], "connections": raw["connections"]},
-            CONNECTIONS,
-        )
+
+        if type(raw["version"]) is not int or raw["version"] != 1:
+            raise InvalidConfiguration("Use version: 1")
+
+        approved = Approved.parse(raw["connectors"], raw.get("code"))
         topic = heartbeat = None
 
         if "alerts" in raw:
             with within("alerts"):
-                topic = parse_topic(raw["alerts"], connections)
+                topic = parse_topic(raw["alerts"], approved)
 
         if "heartbeat" in raw:
             with within("heartbeat"):
-                heartbeat = parse_heartbeat(raw["heartbeat"], connections)
+                heartbeat = parse_heartbeat(raw["heartbeat"], approved)
 
-        return Access(connections, topic, heartbeat)
+        return Access(approved, topic, heartbeat)

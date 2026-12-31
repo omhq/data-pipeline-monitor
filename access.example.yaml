@@ -1,7 +1,7 @@
 version: 1
 
 # What the monitor may read. Definitions can only use what is listed here.
-connections:
+connectors:
   aws:
     kind: aws
     account_id: "YOUR_ACCOUNT_ID" # Keep the quotes.
@@ -15,8 +15,14 @@ connections:
       - /your/existing/log-group
     folders:
       - your-existing-bucket/output/
+    # AWS CLI commands that may be run. Only ones that read.
+    # commands:
+    #   - cloudwatch get-metric-statistics
+
+# A folder with your own Python files that may be run.
+# code: /config/code
 
 # Email alerts. Leave out to only save events.
 # alerts:
-#   connection: aws
+#   connector: aws
 #   topic_arn: arn:aws:sns:us-east-1:YOUR_ACCOUNT_ID:YOUR_TOPIC

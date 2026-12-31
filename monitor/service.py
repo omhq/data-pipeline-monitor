@@ -88,7 +88,7 @@ class Service:
             try:
                 self.watches[name] = Watch(
                     version,
-                    self.access.connections,
+                    self.access.approved,
                     self.directory,
                     self.save_status,
                 )
@@ -146,7 +146,7 @@ class Service:
         self.next_heartbeat = time.monotonic() + HEARTBEAT_SECONDS
         self.attempt(
             "heartbeat",
-            lambda: heartbeat.connection.call(
+            lambda: heartbeat.connector.call(
                 "cloudwatch",
                 "put-metric-data",
                 [
@@ -198,7 +198,7 @@ def run(configuration: Path, directory: Path) -> None:
 
     with (
         closing(
-            Definitions(directory, Workbench(access.connections))
+            Definitions(directory, Workbench(access.approved))
         ) as definitions,
         closing(Service(access, definitions, directory)) as service,
     ):

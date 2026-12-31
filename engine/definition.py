@@ -62,7 +62,7 @@ class ThingName:
 @dataclass(frozen=True)
 class EventRule:
     name: str
-    source: str
+    node: str
     when: Match
     things: tuple[ThingName, ...]
     keep: Mapping[str, str]
@@ -81,7 +81,7 @@ class EventRule:
 class LinkRule:
     name: str
     reverse: str
-    source: str
+    node: str
     when: Match
     start: ThingName
     end: ThingName
@@ -115,7 +115,7 @@ class RuleSet:
     name: str
     kind: str
     variants: tuple[Rule, ...]
-    sources: frozenset[str]
+    nodes: frozenset[str]
 
     @property
     def own_events(self) -> frozenset[str]:
@@ -149,7 +149,7 @@ class Pipeline:
 
 @dataclass(frozen=True)
 class Definition:
-    sources: Mapping[str, Mapping[str, Any]]
+    nodes: Mapping[str, Mapping[str, Any]]
     pipelines: Mapping[str, Pipeline]
     revision: str
 
@@ -206,11 +206,11 @@ class PipelineParser:
         self,
         identifier: str,
         parts: Mapping[str, dict[str, Any]],
-        sources: Mapping[str, str],
+        nodes: Mapping[str, str],
     ) -> None:
         self.identifier = identifier
         self.parts = parts
-        self.sources = sources
+        self.nodes = nodes
         self.labels: dict[str, str | None] = {}
         self.events: dict[str, EventRule] = {}
         self.links: dict[str, LinkRule] = {}
@@ -271,11 +271,11 @@ class PipelineParser:
 
         return found
 
-    def source(self, value: object) -> str:
-        return self.sources[known(value, self.sources, "Source")]
+    def node(self, value: object) -> str:
+        return self.nodes[known(value, self.nodes, "Node")]
 
     def event(self, identifier: str, value: object) -> EventRule:
-        raw = fields(value, {"source", "thing"}, {"when", "keep"})
+        raw = fields(value, {"node", "thing"}, {"when", "keep"})
         things = raw["thing"]
 
         if type(things) is not dict or not things:
@@ -284,7 +284,7 @@ class PipelineParser:
         keep = mapping(raw.get("keep", {}), "keep")
         return EventRule(
             identifier,
-            self.source(raw["source"]),
+            self.node(raw["node"]),
             parse_match(raw["when"]) if "when" in raw else Match(),
             tuple(
                 ThingName(
@@ -312,11 +312,11 @@ class PipelineParser:
         return ThingName(kind, by, field_paths(field))
 
     def link(self, identifier: str, value: object) -> None:
-        raw = fields(value, {"source", "from", "to", "reverse"}, {"when"})
+        raw = fields(value, {"node", "from", "to", "reverse"}, {"when"})
         link = LinkRule(
             identifier,
             name(raw["reverse"]),
-            self.source(raw["source"]),
+            self.node(raw["node"]),
             parse_match(raw["when"]) if "when" in raw else Match(),
             self.link_end(raw["from"]),
             self.link_end(raw["to"]),
@@ -600,11 +600,11 @@ class PipelineParser:
                             for event in self.keepers(end.kind, end.by)
                         }
 
-        sources = {self.events[event].source for event in events} | {
-            link.source for link in links
+        nodes = {self.events[event].node for event in events} | {
+            link.node for link in links
         }
         return RuleSet(
-            identifier, found.kind, found.variants, frozenset(sources)
+            identifier, found.kind, found.variants, frozenset(nodes)
         )
 
 
@@ -648,45 +648,45 @@ def merge(
 def parse_pipeline(
     identifier: str,
     value: object,
-    sources: Mapping[str, object],
+    nodes: Mapping[str, object],
     profiles: Mapping[str, dict[str, Any]],
 ) -> Pipeline:
-    raw = fields(value, set(), {"profile", "sources", *PARTS})
+    raw = fields(value, set(), {"profile", "nodes", *PARTS})
     profile = (
         profiles[known(raw["profile"], profiles, "Profile")]
         if "profile" in raw
         else {}
     )
     renamed = {
-        alias: known(source, sources, "Source")
-        for alias, source in mapping(raw.get("sources", {}), "sources").items()
+        alias: known(node, nodes, "Node")
+        for alias, node in mapping(raw.get("nodes", {}), "nodes").items()
     }
     parser = PipelineParser(
         identifier,
         merge(profile, raw),
-        {**{source: source for source in sources}, **renamed},
+        {**{node: node for node in nodes}, **renamed},
     )
     return parser.parse()
 
 
 def parse(value: object) -> Definition:
     """Check a whole definition. Anything unclear is refused, not guessed."""
-    raw = fields(value, {"version", "sources", "pipelines"}, {"profiles"})
+    raw = fields(value, {"version", "nodes", "pipelines"}, {"profiles"})
 
     if type(raw["version"]) is not int or raw["version"] != VERSION:
         raise InvalidConfiguration(f"Use version: {VERSION}")
 
-    sources = mapping(raw["sources"], "sources")
+    nodes = mapping(raw["nodes"], "nodes")
     profiles = mapping(raw.get("profiles", {}), "profiles")
     pipelines = mapping(raw["pipelines"], "pipelines")
 
     if not 1 <= len(pipelines) <= MAX_PIPELINES:
         raise InvalidConfiguration(f"Define one to {MAX_PIPELINES} pipelines")
 
-    for identifier, source in sources.items():
-        with within(f"sources.{identifier}"):
-            if type(source) is not dict or type(source.get("node")) is not str:
-                raise InvalidConfiguration("A source needs a node")
+    for identifier, node in nodes.items():
+        with within(f"nodes.{identifier}"):
+            if type(node) is not dict or not node:
+                raise InvalidConfiguration("A node needs settings")
 
     for identifier, profile in profiles.items():
         with within(f"profiles.{identifier}"):
@@ -697,7 +697,7 @@ def parse(value: object) -> Definition:
     for identifier, pipeline in pipelines.items():
         with within(identifier):
             parsed[identifier] = parse_pipeline(
-                identifier, pipeline, sources, profiles
+                identifier, pipeline, nodes, profiles
             )
 
-    return Definition(sources, parsed, fingerprint(raw))
+    return Definition(nodes, parsed, fingerprint(raw))

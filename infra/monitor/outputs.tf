@@ -20,7 +20,7 @@ output "access" {
   description = "The server's access.yaml. It holds no secrets."
   value = {
     version = 1
-    connections = {
+    connectors = {
       aws = {
         kind       = "aws"
         account_id = var.expected_account_id
@@ -34,12 +34,12 @@ output "access" {
       }
     }
     alerts = {
-      connection = "aws"
-      topic_arn  = aws_sns_topic.alerts.arn
+      connector = "aws"
+      topic_arn = aws_sns_topic.alerts.arn
     }
     heartbeat = {
-      connection = "aws"
-      name       = var.project_name
+      connector = "aws"
+      name      = var.project_name
     }
   }
 }

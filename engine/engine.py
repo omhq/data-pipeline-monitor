@@ -25,7 +25,7 @@ class Intake:
     new: int = 0
     repeated: int = 0
     unmatched: int = 0
-    # Older than its source had promised. Conclusions may be corrected.
+    # Older than its node had promised. Conclusions may be corrected.
     late: int = 0
     # Records that matched, but did not name the thing they are about. A
     # number here means that the YAML and the records disagree.
@@ -46,7 +46,7 @@ class Engine:
     """Turn records into a graph of things, and judge it by the rules.
 
     Records go in through ``take`` and conclusions come out of ``check``.
-    The engine never reads a clock or a source. The same records, in any
+    The engine never reads a clock or a node. The same records, in any
     order and any number of batches, end in the same conclusions.
     """
 
@@ -67,32 +67,30 @@ class Engine:
     # Records in
 
     def take(self, batch: Batch) -> Intake:
-        if batch.source not in self.definition.sources:
-            raise ValueError(f"Source {batch.source} is not defined")
+        if batch.node not in self.definition.nodes:
+            raise ValueError(f"Node {batch.node} is not defined")
 
         intake = Intake()
         touched: set[Touched] = set()
 
         with self.store.transaction():
-            promised = self.store.progress().get(batch.source, -1)
+            promised = self.store.progress().get(batch.node, -1)
 
             for record in batch.records:
-                self.take_record(batch.source, record, intake, touched)
+                self.take_record(batch.node, record, intake, touched)
                 intake.late += record.time_ms <= promised
 
             for item in touched:
                 self.look_again(item)
 
             if batch.complete_through_ms is not None:
-                self.store.move_progress(
-                    batch.source, batch.complete_through_ms
-                )
+                self.store.move_progress(batch.node, batch.complete_through_ms)
 
         return intake
 
     def take_record(
         self,
-        source: str,
+        node: str,
         record: Record,
         intake: Intake,
         touched: set[Touched],
@@ -102,9 +100,7 @@ class Engine:
 
         for pipeline in self.definition.pipelines.values():
             for event in pipeline.events.values():
-                if event.source != source or not event.when.matches(
-                    record.fields
-                ):
+                if event.node != node or not event.when.matches(record.fields):
                     continue
 
                 matched = True
@@ -113,7 +109,7 @@ class Engine:
                     for key, value in event.values(record.fields).items()
                 }
                 happening = Happening(
-                    event.name, source, record.identifier, record.time_ms, kept
+                    event.name, node, record.identifier, record.time_ms, kept
                 )
 
                 for name in event.things:
@@ -137,9 +133,7 @@ class Engine:
                     )
 
             for link in pipeline.links.values():
-                if link.source != source or not link.when.matches(
-                    record.fields
-                ):
+                if link.node != node or not link.when.matches(record.fields):
                     continue
 
                 matched = True
@@ -242,10 +236,10 @@ class Engine:
 
             for pipeline in self.definition.pipelines.values():
                 for rule in pipeline.rules.values():
-                    if not rule.sources <= progress.keys():
+                    if not rule.nodes <= progress.keys():
                         continue
 
-                    known_until = min(progress[item] for item in rule.sources)
+                    known_until = min(progress[item] for item in rule.nodes)
 
                     for thing in self.store.due(
                         pipeline.name, rule.name, known_until, looks_per_rule
@@ -444,7 +438,7 @@ class Engine:
     ) -> list[Finding]:
         """Save what is new, and take back what no longer holds.
 
-        A record can arrive after its source promised that it was complete.
+        A record can arrive after its node promised that it was complete.
         The conclusions then change, and the reader is told.
         """
         standing = self.store.current(pipeline.name, rules.name, thing)
@@ -515,15 +509,15 @@ class Engine:
         )
 
     def forget(self, keep_ms: int) -> None:
-        """Drop things older than this, measured by the slowest source."""
+        """Drop things older than this, measured by the slowest node."""
         if keep_ms <= self.longest_wait_ms:
             raise ValueError("Keep things for longer than the longest within")
 
         with self.store.transaction():
             progress = self.store.progress()
 
-            if self.definition.sources.keys() <= progress.keys():
-                slowest = min(progress[key] for key in self.definition.sources)
+            if self.definition.nodes.keys() <= progress.keys():
+                slowest = min(progress[key] for key in self.definition.nodes)
                 before = max(slowest - keep_ms, self.store.forgotten_before())
                 self.store.forget(before)
 
@@ -558,7 +552,7 @@ def change(
 ) -> Change:
     return Change(
         max(item.time_ms, since_ms),
-        (item.time_ms, item.source, item.record),
+        (item.time_ms, item.node, item.record),
         path,
         member,
         item.event,

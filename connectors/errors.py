@@ -1,4 +1,4 @@
-class NodeError(Exception):
+class ReadError(Exception):
     """A read that failed.
 
     ``code`` is safe to log. ``hint`` helps whoever wrote the definition and
@@ -11,5 +11,5 @@ class NodeError(Exception):
         super().__init__(code)
 
 
-class TooMuch(NodeError):
+class TooMuch(ReadError):
     """There was too much to read at once. A shorter span may work."""

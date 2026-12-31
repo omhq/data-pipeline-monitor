@@ -1,11 +1,11 @@
 # Files land in storage and must be loaded. A ZIP is unpacked into more files.
 # The field names follow a real loader's logs.
 version: 1
-sources:
+nodes:
   uploads:
-    node: made_up
+    made_up: true
   worker:
-    node: made_up
+    made_up: true
 
 profiles:
   file_load:
@@ -15,21 +15,21 @@ profiles:
 
     events:
       landed:
-        source: uploads
+        node: uploads
         thing: {file: detail.object.version-id}
         keep: {path: detail.object.key}
       loaded:
-        source: worker
+        node: worker
         when: {stage: COMPLETED, snowflake_load: LOADED}
         thing: {file: version_id}
         keep: {rows: rows_loaded}
       unpacked:
-        source: worker
+        node: worker
         when: {stage: COMPLETED, processing_kind: ARCHIVE}
         thing: {file: version_id}
         keep: {files: child_count}
       rejected:
-        source: worker
+        node: worker
         when: {stage: [QUARANTINED, TERMINATED]}
         thing: {file: version_id}
 
@@ -37,7 +37,7 @@ profiles:
       # The log line names the new file by its path, and the ZIP by its ID.
       came_out_of:
         reverse: unpacks_to
-        source: worker
+        node: worker
         when: {stage: CHILD_WRITTEN}
         from: {file: {path: key}}
         to: {file: version_id}

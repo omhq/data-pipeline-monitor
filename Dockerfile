@@ -18,6 +18,8 @@ COPY collector collector
 COPY aws_access aws_access
 COPY observations observations
 COPY engine engine
+COPY connectors connectors
+COPY readers readers
 COPY nodes nodes
 COPY monitor monitor
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -54,6 +56,8 @@ COPY pipeline pipeline
 COPY evals evals
 COPY deploy deploy
 COPY engine engine
+COPY connectors connectors
+COPY readers readers
 COPY nodes nodes
 
 FROM base AS setup

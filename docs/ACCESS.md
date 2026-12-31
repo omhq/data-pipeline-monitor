@@ -6,7 +6,7 @@ The only things it sends to AWS are its own alerts and a sign that it is running
 ## Approve what it can read
 
 On your computer, edit `.local/monitor/config/access.yaml`, then run `make restart`.
-It lists [connections](NODES.md#connections). For EC2, edit
+It lists [connectors](NODES.md#connectors). For EC2, edit
 `infra/monitor/terraform.tfvars`, review and apply the plan, then
 [deploy](SETUP.md#install-or-update-the-monitor).
 
@@ -15,6 +15,15 @@ It lists [connections](NODES.md#connections). For EC2, edit
 | `evidence_bucket_name` | One S3 bucket, under `input/`, `output/`, and `runs/` |
 | `evidence_log_group` | The main log group |
 | `collection_log_groups` | More log groups |
+
+`commands` and `code` in `access.yaml` allow more than one place:
+
+- A command under `commands` can read whatever the sign-in can, not only the log groups
+  and folders you listed. Use a read-only role.
+- Python files in the `code` folder can use the network and read the monitor's files,
+  including its sign-ins. Only add code that you trust.
+
+`make deploy` doesn't set these up on the server yet.
 
 A definition can only use what is approved here, whether you or an AI wrote it. Nothing in
 the monitor can change `access.yaml`.

@@ -17,15 +17,17 @@ flowchart TB
     end
 
     author["You or an AI"] -->|"draft, try, publish"| definition["Definition<br/>(YAML)"]
-    places -->|"nodes read records"| engine["Engine<br/>follows each thing<br/>and checks your rules"]
+    places -->|"connectors and readers"| nodes["Nodes<br/>what each place<br/>says happened"]
+    nodes -->|"records"| engine["Engine<br/>follows each thing<br/>and checks your rules"]
     definition -->|"what healthy looks like"| engine
     engine --> events["Events<br/>good, warning, or bad"]
     events --> commands["make events"]
     events -->|"only bad and fixed"| email["Email"]
 ```
 
-- **Nodes** read one kind of place each, and turn what they find into records. You can
-  add your own.
+- **Nodes** are the places in your pipeline that say what happened. Each one is only
+  configuration: a **reader** says how to ask (logs, files, SQL, a command, or your own
+  code), and a **connector** says where, and with what access.
 - The **engine** connects the records about the same thing, even when it splits or
   merges. It knows nothing about AWS or files, so a new pipeline needs new YAML, not
   a new engine.
@@ -82,7 +84,7 @@ make events
 
 - [Setup](docs/SETUP.md): run it on your computer or on AWS
 - [Describe a pipeline](docs/ENGINE.md): things, events, links, and rules
-- [Sources](docs/NODES.md): read logs, files, databases, or anything else
+- [Nodes](docs/NODES.md): read logs, files, databases, or anything else
 - [Daily use](docs/OPERATIONS.md): start, stop, read events, fix common problems
 - [How it works](docs/ARCHITECTURE.md): the main parts and limits
 - [Access and safety](docs/ACCESS.md): what it can read on AWS

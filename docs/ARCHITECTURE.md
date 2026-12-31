@@ -9,7 +9,7 @@ Data Pipeline Monitor does four things, over and over:
 
 ```mermaid
 flowchart LR
-    sources["Logs, files,<br/>databases"] --> nodes["Nodes"]
+    places["Logs, files,<br/>databases"] -->|"connectors<br/>and readers"| nodes["Nodes"]
     nodes -->|records| engine["Tracking engine"]
     yaml["Live definitions"] --> engine
     engine --> events[("Events")]
@@ -21,7 +21,8 @@ It is one program in one container, and it works the same on your computer and o
 It looks every 15 seconds. If one step fails, it still does the others.
 
 The [engine](ENGINE.md) knows nothing about files, AWS, or databases. Each
-[node](NODES.md) knows one kind of place.
+[node](NODES.md) is configuration that joins two parts: a connector, which knows where
+and with what access, and a reader, which knows how to ask.
 
 | Where | What is there |
 | --- | --- |
@@ -37,7 +38,7 @@ Each event has a level, a pipeline, a rule, the thing it is about, and a short m
 
 - The same problem is not reported twice. A late file gets one bad event, then
   one good event when it arrives.
-- If a source can't be read, nothing is called missing. The monitor reports the source.
+- If a node can't be read, nothing is called missing. The monitor reports the node.
 - Events are kept for seven days, or longer if a rule waits longer.
 - No events does not mean all is well. Use `make status` to check that the
   monitor itself is running.
@@ -59,7 +60,7 @@ fixes or changes anything. If it stops, monitoring carries on.
 | What | Limit |
 | --- | --- |
 | Check for new work | About every 15 seconds |
-| One read of a source | 1 minute, then it tries a shorter time |
+| One read of a node | 1 minute, then it tries a shorter time |
 | One definition | 64 pipelines, with 64 rules each |
 | Longest wait in a rule | 31 days |
 | Files it looks inside | 20 MB each |
@@ -73,7 +74,9 @@ When less than 1 GB of disk is free, the monitor reports a problem.
 | Folder | Job |
 | --- | --- |
 | `engine/` | Follows things and judges the rules |
-| `nodes/` | Reads logs, files, and databases |
+| `connectors/` | Where to look, and what access was approved: AWS, Snowflake, SQLite |
+| `readers/` | How to ask: logs, files, SQL, commands, Python, schedules |
+| `nodes/` | Joins the two, and brings records to the engine |
 | `monitor/` | Definitions, alerts, status, and commands |
 | `collector/` | Runs AWS commands, and reads logs for Hermes |
 | `observations/` | Shared helpers, file checks, and stored logs for Hermes |
@@ -86,11 +89,12 @@ When less than 1 GB of disk is free, the monitor reports a problem.
 | `deploy/` | Puts the monitor on EC2, backs it up, and restores it |
 | `infra/` | Terraform for the EC2 server and the mock pipelines |
 
-The first six never depend on the Hermes code or the older checks.
+The first eight never depend on the Hermes code or the older checks.
 
 ### Adding to it
 
-- **New kind of source:** add a [node](NODES.md#adding-a-kind-of-node).
+- **New system or way to read:** add a [connector or reader](NODES.md#adding-your-own)
+  and no new kind of node.
 - **New kind of rule:** add a condition in `engine/rules.py` and its settings in
   `engine/definition.py`.
 - **New Hermes tool:** add a service in `tool_boundary/services/`, list it in

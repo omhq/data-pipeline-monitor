@@ -22,12 +22,10 @@ def load(name: str) -> Definition:
     return parse(load_yaml(PIPELINES / f"{name}.yaml"))
 
 
-def said(source: str, minutes: float, **fields: Any) -> Said:
+def said(node: str, minutes: float, **fields: Any) -> Said:
     """Make a record, named by its content so that repeats are repeats."""
     time_ms = int(minutes * MINUTE)
-    return source, Record(
-        f"{time_ms}:{sorted(fields.items())}", time_ms, fields
-    )
+    return node, Record(f"{time_ms}:{sorted(fields.items())}", time_ms, fields)
 
 
 class Run:
@@ -42,18 +40,18 @@ class Run:
         self.engine = Engine(definition, self.store)
 
     def tell(self, *records: Said) -> None:
-        for source in {source for source, _ in records}:
+        for node in {node for node, _ in records}:
             self.engine.take(
                 Batch(
-                    source,
-                    tuple(item for name, item in records if name == source),
+                    node,
+                    tuple(item for name, item in records if name == node),
                 )
             )
 
     def read_until(self, minutes: float) -> list[Finding]:
-        """Promise that every source was read this far, then check."""
-        for source in self.definition.sources:
-            self.engine.take(Batch(source, (), int(minutes * MINUTE)))
+        """Promise that every node was read this far, then check."""
+        for node in self.definition.nodes:
+            self.engine.take(Batch(node, (), int(minutes * MINUTE)))
 
         return self.engine.check()
 
@@ -71,7 +69,7 @@ def shuffled_run(
     minutes: float,
     seed: int,
 ) -> Run:
-    """Deliver the records in any order, with sources that promise too much."""
+    """Deliver the records in any order, with nodes that promise too much."""
     chooser = random.Random(seed)
     waiting = list(records)
     waiting += chooser.sample(waiting, len(waiting) // 4)

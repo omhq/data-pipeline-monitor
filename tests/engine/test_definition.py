@@ -46,9 +46,9 @@ class DefinitionTests(unittest.TestCase):
                 "otherwise is warning or bad",
             ),
             (
-                ("events", "placed", "source"),
+                ("events", "placed", "node"),
                 "topic",
-                "Source topic is not defined",
+                "Node topic is not defined",
             ),
             (
                 ("links", "ships_in", "from"),
@@ -85,7 +85,7 @@ class DefinitionTests(unittest.TestCase):
         definition = raw("files")
         pipeline = definition["pipelines"]["file_loader"]
         second = copy.deepcopy(pipeline)
-        second["sources"] = {"worker": "uploads"}
+        second["nodes"] = {"worker": "uploads"}
         second["rules"] = {
             "has_rows": False,
             "reached_the_end": {
@@ -100,9 +100,7 @@ class DefinitionTests(unittest.TestCase):
         self.assertNotIn("has_rows", pipelines["second"].rules)
         base = pipelines["second"].rules["reached_the_end"].variants[-1]
         self.assertEqual(base.within_ms, 300_000)
-        self.assertEqual(
-            pipelines["second"].events["loaded"].source, "uploads"
-        )
+        self.assertEqual(pipelines["second"].events["loaded"].node, "uploads")
 
     def test_edit_applies_to_open_work_and_repeats_nothing(self) -> None:
         run = Run(self, parse(raw("files")))
