@@ -24,6 +24,10 @@ The [engine](ENGINE.md) knows nothing about files, AWS, or databases. Each
 [node](NODES.md) is configuration that joins two parts: a connector, which knows where
 and with what access, and a reader, which knows how to ask.
 
+Python in a definition runs in its own process, which gives up files, network, and
+programs before it starts. The Linux kernel enforces this, so the container needs no
+added rights.
+
 | Where | What is there |
 | --- | --- |
 | `/config` | Your `access.yaml`. The monitor can't change it. |
@@ -64,6 +68,7 @@ fixes or changes anything. If it stops, monitoring carries on.
 | One definition | 64 pipelines, with 64 rules each |
 | Longest wait in a rule | 31 days |
 | Files it looks inside | 20 MB each |
+| Python in a node | 512 MB of memory, and 200 questions per read |
 | Hermes investigations | 3 an hour, and 3 tries per problem |
 | One Hermes investigation | About 3 minutes |
 

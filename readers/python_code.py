@@ -1,8 +1,10 @@
+import ast
 import json
 import os
 import signal
 import subprocess
 import sys
+import warnings
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -18,37 +20,46 @@ from observations.settings import Setting, anything_named, text
 
 from .base import Reader, Span, id_setting, row_records, time_setting
 
-HARNESS = Path(__file__).with_name("code_process.py")
+BOX = Path(__file__).with_name("closed_box.py")
 MAX_OUTPUT_BYTES = 64 * 1024 * 1024
+MAX_MESSAGE_BYTES = 1024 * 1024
+MAX_QUESTIONS = 200
+EXAMPLE = """\
+import json
+
+def read(job):
+    page = job.web("https://example.com/items.json")
+    for item in json.loads(page):
+        yield {"time": item["updated"], "item_id": item["id"]}
+"""
 
 
 class PythonCode(Reader):
-    """Whatever a Python file can find.
+    """Whatever Python code can find out, from inside a closed box.
 
-    The file runs in its own process, with limits and without this process's
-    environment. That contains mistakes. It does not contain bad intent: the
-    code can use the network and read files that this user can read. So only
-    files that a person approved are run.
+    The code may come from an AI, so nothing it does is trusted. It runs in
+    its own process, which can't open files, use the network, or start or stop
+    programs. All it can do is ask this reader, which checks every question.
     """
 
     name = "python"
     purpose = (
-        "Run a Python file for anything the other readers can't do. It "
-        "defines read(start_ms, end_ms, options) and yields dictionaries, "
-        "each with a time. start_ms is included and end_ms is not. If the "
-        "node names a connector, read gets it as a fourth argument, with "
-        "connector.sql(query, values) for a database, or "
-        "connector.command(text) for a command line."
+        "Run Python for anything the other readers can't do. Define "
+        "read(job) and yield dictionaries, each with a time. job.start_ms is "
+        "included and job.end_ms is not. job.options holds the options. "
+        "job.web(url) returns the text of a page on an approved website. If "
+        "the node names a connector, use job.sql(query, values) for a "
+        "database, or job.command(text) for a command line. The code can't "
+        "open files or use the network in any other way, and only common "
+        "standard modules can be imported."
     )
     connector_type = Connector
     connector_optional = True
-    main = Setting(
-        "python", "The approved file to run, without .py.", text, "partners"
-    )
+    main = Setting("python", "The code.", text, EXAMPLE)
     settings = (
         Setting(
             "options",
-            "Named values that are passed to read.",
+            "Named values for the code, as job.options.",
             anything_named,
             {"region": "east"},
             {},
@@ -59,68 +70,105 @@ class PythonCode(Reader):
     every = "1m"
 
     def prepare(self, approved: Approved) -> None:
-        files = approved.files()
-
-        if self.setting["python"] not in files:
+        if approved.code is None:
             raise InvalidConfiguration(
-                f"python is one of the approved files: "
-                f"{', '.join(files) or 'none'}"
+                "Python is not allowed. A person can add code to access.yaml"
             )
 
-        self.path = files[self.setting["python"]]
+        self.websites = approved.code
+        check_code(self.setting["python"])
 
     def read(self, span: Span) -> Iterator[Record]:
         yield from row_records(self.run(span), self.setting, span)
 
     def run(self, span: Span) -> Iterator[dict[str, Any]]:
         request = {
-            "file": str(self.path.absolute()),
+            "code": self.setting["python"],
             "start_ms": span.start_ms,
             "end_ms": span.end_ms,
             "options": self.setting["options"],
-            "seconds": int(span.deadline.remaining()) + 1,
-            "connector": self.connector is not None,
+            # Later than the timer, which is what says that it was too slow.
+            "seconds": int(span.deadline.remaining()) + 3,
         }
+        questions = 0
 
         with started(span.deadline.remaining()) as (process, too_slow):
             assert process.stdin is not None and process.stdout is not None
             send(process.stdin, request)
 
             for kind, value in messages(process.stdout):
-                if kind == "record":
+                if kind == "record" and type(value) is dict:
                     yield value
                 elif kind == "ask":
+                    questions += 1
+
+                    if questions > MAX_QUESTIONS:
+                        raise TooMuch("too_many_questions")
+
                     send(process.stdin, self.answer(value, span))
                 elif kind == "error":
-                    raise ReadError("code_failed", value)
-                else:
+                    raise ReadError("code_failed", str(value)[:800])
+                elif kind == "unsafe":
+                    raise ReadError("closed_box_unavailable", str(value)[:800])
+                elif kind == "done":
                     return
+                else:
+                    raise ReadError("code_stopped", "It sent something else")
 
             if too_slow.is_set():
                 raise TooMuch("code_too_slow")
 
         raise ReadError("code_stopped", "It ran out of time or memory")
 
-    def answer(self, question: list[Any], span: Span) -> Any:
-        """Ask the connector, which checks what is allowed.
+    def answer(self, question: object, span: Span) -> Any:
+        """Answer one question, if that is allowed.
 
         A failure ends the whole read. The code can't hide it, so nothing is
         taken for complete when it is not.
         """
-        assert self.connector is not None
-        method, arguments = question
+        match question:
+            case ["web", [url]]:
+                return self.websites.read(url, span.deadline)
+            case ["sql", [str(), list()]] | ["command", [str()]]:
+                method, arguments = question
+            case _:
+                raise ReadError("refused", "The code asked something else")
+
+        if self.connector is None:
+            raise ReadError("refused", f"job.{method} needs a connector")
+
         return self.connector.ask(method, arguments, span.deadline)
+
+
+def check_code(code: str) -> None:
+    """Find mistakes without running anything."""
+    try:
+        # A warning would quote the code in the monitor's own messages.
+        with warnings.catch_warnings(action="ignore"):
+            tree = ast.parse(code)
+    except SyntaxError as error:
+        raise InvalidConfiguration(
+            f"python: {error.msg} on line {error.lineno}"
+        ) from None
+    except ValueError, RecursionError, MemoryError:
+        raise InvalidConfiguration("python: This can't be read") from None
+
+    if not any(
+        isinstance(item, ast.FunctionDef) and item.name == "read"
+        for item in tree.body
+    ):
+        raise InvalidConfiguration("python: Define a function read(job)")
 
 
 @contextmanager
 def started(
     seconds: float,
 ) -> Generator[tuple[subprocess.Popen[bytes], Event]]:
-    """Run the harness, and stop it with everything it started."""
+    """Start the closed box, and stop it in time."""
     too_slow = Event()
 
     with subprocess.Popen(
-        [sys.executable, "-I", str(HARNESS)],
+        [sys.executable, "-I", "-S", str(BOX)],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -158,19 +206,22 @@ def send(pipe: IO[bytes], value: object) -> None:
         pass
 
 
-def messages(pipe: IO[bytes]) -> Iterator[tuple[str, Any]]:
+def messages(pipe: IO[bytes]) -> Iterator[tuple[object, Any]]:
+    """Read what the box says, without believing that it is well formed."""
     left = MAX_OUTPUT_BYTES
 
-    while line := pipe.readline(left + 1):
+    while line := pipe.readline(MAX_MESSAGE_BYTES + 1):
         left -= len(line)
 
-        if left < 0:
+        if len(line) > MAX_MESSAGE_BYTES or left < 0:
             raise TooMuch("response_too_large")
+        if not line.endswith(b"\n"):
+            # It was stopped in the middle of a line.
+            return
 
         try:
             kind, value = json.loads(line)
-        except ValueError:
-            # It was stopped in the middle of a line.
-            return
+        except ValueError, TypeError, RecursionError:
+            raise ReadError("code_stopped", "It sent something else") from None
 
         yield kind, value

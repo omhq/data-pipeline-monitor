@@ -13,7 +13,7 @@ flowchart TB
         logs["Logs"]
         files["S3 files"]
         databases["Databases"]
-        code["Your own code"]
+        code["Anything Python<br/>can work out"]
     end
 
     author["You or an AI"] -->|"draft, try, publish"| definition["Definition<br/>(YAML)"]

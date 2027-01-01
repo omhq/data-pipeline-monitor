@@ -1,13 +1,17 @@
 import re
 from abc import abstractmethod
 from collections.abc import Iterator, Sequence
+from itertools import islice
 from typing import Any
 
 from collector.execution import Deadline
 from observations.configuration import InvalidConfiguration
 
 from .base import Connector
-from .errors import ReadError
+from .errors import ReadError, TooMuch
+
+# Code gets its answer in one piece, so this keeps it in memory.
+MAX_ANSWER_ROWS = 50_000
 
 
 def check_query(statement: str) -> None:
@@ -40,4 +44,13 @@ class Database(Connector):
         except InvalidConfiguration as error:
             raise ReadError("refused", str(error)) from None
 
-        return list(self.query(statement, values, deadline))
+        rows = list(
+            islice(
+                self.query(statement, values, deadline), MAX_ANSWER_ROWS + 1
+            )
+        )
+
+        if len(rows) > MAX_ANSWER_ROWS:
+            raise TooMuch("too_many_rows", "Ask for fewer rows, or a total")
+
+        return rows

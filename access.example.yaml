@@ -19,8 +19,11 @@ connectors:
     # commands:
     #   - cloudwatch get-metric-statistics
 
-# A folder with your own Python files that may be run.
-# code: /config/code
+# Lets definitions hold Python, which runs in a closed box. It can only read
+# pages on these websites. Use `code: {}` for none.
+# code:
+#   websites:
+#     - status.example.com
 
 # Email alerts. Leave out to only save events.
 # alerts:

@@ -20,8 +20,11 @@ It lists [connectors](NODES.md#connectors). For EC2, edit
 
 - A command under `commands` can read whatever the sign-in can, not only the log groups
   and folders you listed. Use a read-only role.
-- Python files in the `code` folder can use the network and read the monitor's files,
-  including its sign-ins. Only add code that you trust.
+- `code` lets definitions hold [Python](NODES.md#python). It runs in a closed box, without
+  files, network, or sign-ins. It can read pages on the `websites` you list, and use the
+  connector its node names.
+- The address of a page can carry information out, such as rows from that connector. Only
+  list websites you trust.
 
 `make deploy` doesn't set these up on the server yet.
 
