@@ -46,7 +46,8 @@ connectors:
     role: MONITOR
     warehouse: MONITOR_WH
     database: ANALYTICS
-code: /config/code             # your own Python files
+code:                          # allows Python in definitions
+  websites: [partner.example.com]
 ```
 
 Use a Snowflake role that can only read. Its user needs a programmatic access
@@ -65,7 +66,7 @@ A node uses one of these, by its name:
 | `s3_files` | Finds files in an S3 folder, and can look inside | AWS |
 | `command` | Runs an AWS CLI command | AWS |
 | `sql` | Runs a query | Snowflake, SQLite |
-| `python` | Runs your own Python file | Any, or none |
+| `python` | Runs Python from the definition, in a closed box | Any, or none |
 | `schedule` | Says when something is due | None |
 
 ### Logs
@@ -148,36 +149,50 @@ nodes:
 - The answer must fit one page. If it doesn't, the read fails and nothing is guessed.
 - Use `:start_ms` and `:end_ms` for a command that wants milliseconds.
 
-### Your own code
+### Python
 
-Put a file in the `code` folder, such as `partners.py`. It needs one function:
-
-```python
-def read(start_ms, end_ms, options):
-    for order in fetch_orders(options["region"], start_ms, end_ms):
-        yield {"time": order.created, "order_id": order.id}
-```
+For anything the other readers can't do, write Python in the definition. It needs one
+function, `read`:
 
 ```yaml
 nodes:
   partner_orders:
-    python: partners
+    python: |
+      import json
+
+      def read(job):
+          page = job.web("https://partner.example.com/orders.json")
+          for order in json.loads(page):
+              if order["region"] == job.options["region"]:
+                  yield {"time": order["created"], "order_id": order["id"]}
     options: {region: east}
 ```
 
-It needs no connector, for example to read a public web page. If you name one, `read` gets
-it as a fourth argument. The code can ask it questions, but never sees the sign-in:
+| In the code | What it is |
+| --- | --- |
+| `job.start_ms`, `job.end_ms` | The time to read. The end is not included |
+| `job.options` | The node's `options` |
+| `job.web(url)` | The text of a page on an approved website |
+| `job.sql(query, values)` | Rows from the node's connector, if it is a database |
+| `job.command(text)` | The answer of an approved command, if it is AWS |
 
-```python
-def read(start_ms, end_ms, options, connector):
-    yield from connector.sql("SELECT id, created AS time FROM orders")
+A person allows Python, and each website, in `access.yaml`. Without `code`, no Python
+runs:
+
+```yaml
+code:
+  websites: [partner.example.com]
 ```
 
-Use `connector.command("sqs get-queue-attributes ...")` for AWS.
+The code runs in a closed box, so it can come from an AI. It can't open files, use the
+network, start programs, or see a sign-in. It can only ask the monitor for the things
+above, and the monitor checks each one. The box is tested every time before the code
+starts. If it isn't closed, nothing runs.
 
-The code runs in its own process, with a time and memory limit and without the
-monitor's environment. This stops mistakes, not bad intent. The code can use the
-network and read files that the monitor can read, so only add code you trust.
+- Common standard modules work, such as `json`, `csv`, `re`, and `datetime`. Others
+  can't be imported.
+- It gets 512 MB of memory, the time of one read, and 200 questions.
+- If a question fails, the whole read fails, even if the code hides it.
 
 ## Settings that every node has
 

@@ -14,7 +14,9 @@ def span(start_ms: int, end_ms: int, seconds: float = 20) -> Span:
     return Span(start_ms, end_ms, Deadline(seconds))
 
 
-def approved(code: str | None = None, **items: dict[str, Any]) -> Approved:
+def approved(
+    code: dict[str, Any] | None = None, **items: dict[str, Any]
+) -> Approved:
     return Approved.parse(items, code)
 
 

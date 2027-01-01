@@ -1,13 +1,18 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-from observations.configuration import InvalidConfiguration, name, within
-from observations.settings import anything_named, read_settings, text
+from observations.configuration import (
+    InvalidConfiguration,
+    fields,
+    name,
+    within,
+)
+from observations.settings import anything_named, read_settings
 
 from .base import Connector
 from .registry import CONNECTORS
+from .websites import Websites
 
 
 @dataclass
@@ -15,8 +20,8 @@ class Approved:
     """Everything that a person has approved for definitions to use."""
 
     connectors: Mapping[str, Connector]
-    # The folder with Python files that may be run.
-    code: Path | None = None
+    # Whether definitions may hold Python, and which pages it may read.
+    code: Websites | None = None
 
     @classmethod
     def parse(cls, connectors: object, code: object = None) -> Approved:
@@ -27,14 +32,11 @@ class Approved:
                 found[identifier] = make_connector(value)
 
         with within("code"):
-            return cls(found, None if code is None else Path(text(code)))
+            if code is None:
+                return cls(found)
 
-    def files(self) -> dict[str, Path]:
-        """Find the Python files that may be run, by name."""
-        if self.code is None:
-            return {}
-
-        return {path.stem: path for path in sorted(self.code.glob("*.py"))}
+            raw = fields(code, set(), {"websites"})
+            return cls(found, Websites.parse(raw.get("websites", [])))
 
     def connector[T: Connector](
         self, identifier: object, wanted: type[T]
@@ -65,7 +67,10 @@ class Approved:
                 key: {"kind": item.kind, **item.allows()}
                 for key, item in self.connectors.items()
             },
-            "code": list(self.files()),
+            "code": {
+                "allowed": self.code is not None,
+                "websites": list(self.code.allowed) if self.code else [],
+            },
         }
 
 
