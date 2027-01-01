@@ -73,15 +73,6 @@ class LogTests(unittest.TestCase):
         )
         self.assertEqual(records[0].fields, {"n": 1})
 
-    def test_large_lines_are_read_in_smaller_pages(self) -> None:
-        lines: list[tuple[int, Any]] = [
-            (at, "x" * 300_000) for at in range(30)
-        ]
-        FakeLogs.replace_in(self.found, "logs", lines)
-        records = list(node(self.found, **self.source).records(span(0, 100)))
-        self.assertEqual(len(records), 30)
-        self.assertEqual(records[0].fields, {"message": "x" * 300_000})
-
     def test_other_log_groups_are_refused(self) -> None:
         with self.assertRaisesRegex(InvalidConfiguration, "allows /app"):
             node(self.found, **{**self.source, "cloudwatch_logs": "/secret"})

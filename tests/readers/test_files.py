@@ -56,6 +56,38 @@ class S3FilesTests(unittest.TestCase):
         self.files.store("out/a.json", 2 * MINUTE)
         self.assertNotEqual(before[0].identifier, self.read()[0].identifier)
 
+    def test_a_file_is_opened_once(self) -> None:
+        self.files.store("out/a.json", MINUTE, "[1]")
+        source = {
+            "connector": "aws",
+            "s3_files": "bucket/out/{order}.json",
+            "open": "json",
+        }
+        node = create_nodes({"files": source}, self.found)["files"]
+        first = list(node.records(span(0, 9 * MINUTE)))
+        self.assertEqual(first, list(node.records(span(0, 9 * MINUTE))))
+        self.assertEqual(self.files.opened, ["out/a.json"])
+        self.files.store("out/a.json", 2 * MINUTE, "[1, 2]")
+        [again] = node.records(span(0, 9 * MINUTE))
+        self.assertEqual(again.fields["rows"], 2)
+
+    def test_a_date_in_the_name_limits_what_is_listed(self) -> None:
+        name = "bucket/out/{hour:%Y/%m/%d/%H}/{order}.json"
+
+        for hour in range(5):
+            at = hour * 60 * MINUTE
+            self.files.store(f"out/1970/01/01/0{hour}/a.json", at)
+
+        found = self.read(
+            180 * MINUTE, 200 * MINUTE, s3_files=name, written_within="1h"
+        )
+        self.assertEqual(
+            [item.fields["hour"] for item in found], ["1970/01/01/03"]
+        )
+        self.assertEqual(
+            self.files.listed, ["out/1970/01/01/02/", "out/1970/01/01/03/"]
+        )
+
     def test_opening_a_file_describes_it_without_its_values(self) -> None:
         rows = [{"id": 1, "email": "secret"}, {"id": "secret"}]
         self.files.store("out/a.json", MINUTE, json.dumps(rows))
@@ -113,6 +145,9 @@ class S3FilesTests(unittest.TestCase):
             ({"s3_files": "bucket/secret/{a}.json"}, "allows bucket/out/"),
             ({"s3_files": "bucket/out/{key}.json"}, "another name than key"),
             ({"s3_files": "bucket/out/{a}/{a}"}, "another name than a"),
+            ({"s3_files": "bucket/out/{a:%d}.json"}, "in that order"),
+            ({"s3_files": "bucket/out/{a:x}.json"}, "in that order"),
+            ({"s3_files": "bucket/out/{a}/{b:%Y}"}, "Only the first"),
             ({"open": "xml"}, "Use one of json"),
             ({"columns": {"id": "text"}}, "columns needs open"),
             ({"open": "csv", "columns": {"id": "txt"}}, "id: .*these types"),
@@ -125,20 +160,6 @@ class S3FilesTests(unittest.TestCase):
 
         with self.assertRaisesRegex(InvalidConfiguration, "my-bucket/output/"):
             approved(aws={**AWS, "folders": ["bucket/out"]})
-
-
-class SafeNameTests(unittest.TestCase):
-    def test_the_aws_cli_is_never_given_a_local_file(self) -> None:
-        aws = approved(aws=AWS).connectors["aws"]
-
-        for value in ("file:///config/aws.json", "fileb://x"):
-            with self.assertRaisesRegex(ReadError, "unsupported_name"):
-                aws.call(
-                    "logs",
-                    "filter-log-events",
-                    [f"--filter-pattern={value}"],
-                    span(0, 1).deadline,
-                )
 
 
 if __name__ == "__main__":

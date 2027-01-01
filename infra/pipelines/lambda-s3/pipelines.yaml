@@ -9,7 +9,8 @@ nodes:
 
   files:
     connector: aws
-    s3_files: "mock-lambda-s3-YOUR_ACCOUNT_ID-us-east-1/output/{file}.json"
+    s3_files: "mock-lambda-s3-YOUR_ACCOUNT_ID-us-east-1/output/{hour:%Y-%m-%dT%H}/{file}.json"
+    written_within: 2h
     open: json
     columns:
       record_id: whole_number

@@ -20,14 +20,10 @@ class Topic:
     arn: str
 
     def publish(self, subject: str, message: str) -> None:
-        self.connector.call(
+        self.connector.request(
             "sns",
             "publish",
-            [
-                f"--topic-arn={self.arn}",
-                f"--subject={subject}",
-                f"--message={message}",
-            ],
+            {"TopicArn": self.arn, "Subject": subject, "Message": message},
             Deadline(SEND_SECONDS),
         )
 

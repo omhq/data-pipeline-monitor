@@ -24,10 +24,7 @@ SHORT = 50
 class File(NamedTuple):
     name: str
     case: str
-
-    @property
-    def key(self) -> str:
-        return f"output/{self.name}.json"
+    key: str
 
 
 def report(event: str, message: str, **details: object) -> None:
@@ -47,13 +44,20 @@ def plan_files(minute: datetime, count: int) -> list[File]:
     first = int(minute.timestamp()) // 60 * count
     cases = {LOST: "lost", SHORT: "short"}
 
-    return [
-        File(
-            f"{minute:%Y%m%dT%H%M}-{number:04}",
-            cases.get((first + number) % CYCLE, "normal"),
+    files = []
+
+    for number in range(count):
+        name = f"{minute:%Y%m%dT%H%M}-{number:04}"
+        files.append(
+            File(
+                name,
+                cases.get((first + number) % CYCLE, "normal"),
+                # A folder for each hour keeps every listing short.
+                f"output/{minute:%Y-%m-%dT%H}/{name}.json",
+            )
         )
-        for number in range(count)
-    ]
+
+    return files
 
 
 def make_body(minute: datetime, rows: int) -> bytes:

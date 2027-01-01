@@ -83,7 +83,7 @@ When less than 1 GB of disk is free, the monitor reports a problem.
 | `readers/` | How to ask: logs, files, SQL, commands, Python, schedules |
 | `nodes/` | Joins the two, and brings records to the engine |
 | `monitor/` | Definitions, alerts, status, and commands |
-| `collector/` | Runs AWS commands, and reads logs for Hermes |
+| `collector/` | Runs AWS CLI commands, and reads logs for Hermes |
 | `observations/` | Shared helpers, file checks, and stored logs for Hermes |
 | `aws_access/` | Signs in to AWS |
 | `legacy_monitor/` | The older checks, kept only for Hermes until it moves |

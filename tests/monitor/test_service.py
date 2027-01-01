@@ -5,7 +5,8 @@ from typing import Any
 from unittest.mock import patch
 
 from connectors.errors import ReadError
-from monitor import events, service
+from monitor import events
+from monitor.status import STATUS_FILENAME, is_running, read_status
 
 from .support import ACCESS, MonitorTestCase, jobs
 
@@ -22,7 +23,7 @@ class ServiceTests(MonitorTestCase):
 
     def cycle(self) -> dict[str, Any]:
         self.service.cycle()
-        return service.read_status(self.data)
+        return read_status(self.data)
 
     def again(self) -> dict[str, Any]:
         """Run one more cycle, without waiting to look at the source."""
@@ -82,7 +83,7 @@ class ServiceTests(MonitorTestCase):
         self.publish("others", jobs())
 
         with patch.object(
-            self.logs, "call", side_effect=ReadError("access_denied", "why")
+            self.logs, "request", side_effect=ReadError("access_denied", "why")
         ):
             self.assertTrue(self.cycle()["healthy"])
             state = self.service.watches["jobs"].runner.states["app"]
@@ -120,9 +121,7 @@ class ServiceTests(MonitorTestCase):
 
         self.assertEqual(status["issues"], ["checks_of_first_failed"])
         self.assertEqual(self.levels(), [("a", "bad")])
-        self.assertNotIn(
-            "private", (self.data / service.STATUS_FILENAME).read_text()
-        )
+        self.assertNotIn("private", (self.data / STATUS_FILENAME).read_text())
 
     def test_a_definition_that_lost_its_access_is_refused(self) -> None:
         self.start()
@@ -142,30 +141,29 @@ class ServiceTests(MonitorTestCase):
         assert heartbeat is not None
 
         with patch.object(
-            heartbeat.connector, "call", return_value={}
+            heartbeat.connector, "request", return_value={}
         ) as call:
             self.service.cycle()
             self.service.cycle()
 
         call.assert_called_once()
-        arguments = call.call_args.args[2]
-        metric = json.loads(arguments[1].partition("=")[2])[0]
+        [metric] = call.call_args.args[2]["MetricData"]
         self.assertEqual(metric["Value"], 1)
         self.assertEqual(
             metric["Dimensions"], [{"Name": "Monitor", "Value": "my-monitor"}]
         )
 
     def test_status_notices_a_stopped_monitor(self) -> None:
-        self.assertFalse(service.is_running(self.data))
+        self.assertFalse(is_running(self.data))
         self.start()
         self.service.cycle()
-        self.assertTrue(service.is_running(self.data))
-        self.assertTrue(service.read_status(self.data)["healthy"])
+        self.assertTrue(is_running(self.data))
+        self.assertTrue(read_status(self.data)["healthy"])
 
-        with patch.object(service, "STALE_SECONDS", -5):
-            self.assertFalse(service.is_running(self.data))
+        with patch("monitor.status.STALE_SECONDS", -5):
+            self.assertFalse(is_running(self.data))
             self.assertEqual(
-                service.read_status(self.data)["issues"], ["monitor_stopped"]
+                read_status(self.data)["issues"], ["monitor_stopped"]
             )
 
 
