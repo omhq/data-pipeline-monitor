@@ -99,6 +99,17 @@ variable "evidence_log_group" {
   }
 }
 
+variable "collection_buckets" {
+  description = "Additional buckets the monitor may read, under input/, output/, and runs/."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = length(var.collection_buckets) <= 10 && alltrue([for bucket in var.collection_buckets : can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", bucket))])
+    error_message = "Supply at most ten bucket names without an ARN, path, or wildcard."
+  }
+}
+
 variable "collection_log_groups" {
   description = "Additional literal CloudWatch groups the monitor may read."
   type        = list(string)

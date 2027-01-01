@@ -90,7 +90,7 @@ When less than 1 GB of disk is free, the monitor reports a problem.
 | `investigator/` | Hermes, and its older container |
 | `incidents/` | Hermes work queue |
 | `tool_boundary/` | Controls what Hermes can read |
-| `pipeline/` | Code for the mock pipeline in `infra/pipelines/s3-sqs-lambda` |
+| `pipeline/` | Code for the mock pipelines in `infra/pipelines` |
 | `deploy/` | Puts the monitor on EC2, backs it up, and restores it |
 | `infra/` | Terraform for the EC2 server and the mock pipelines |
 

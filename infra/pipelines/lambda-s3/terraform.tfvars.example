@@ -1,0 +1,9 @@
+aws_profile         = "YOUR_PROFILE"
+aws_region          = "us-east-1"
+expected_account_id = "" # Replace with the confirmed deployment account.
+
+files_per_minute = 30
+rows_per_file    = 1000
+
+# Files are written until this UTC time. Leave it empty to write none.
+stop_at = ""

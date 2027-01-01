@@ -30,7 +30,7 @@ output "access" {
           principal_arn = aws_iam_role.monitor.arn
         }
         log_groups = local.approved_logs
-        folders    = [for prefix in local.evidence_prefixes : "${var.evidence_bucket_name}/${prefix}/"]
+        folders    = local.approved_folders
       }
     }
     alerts = {

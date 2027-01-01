@@ -15,6 +15,7 @@ It lists [connectors](NODES.md#connectors). For EC2, edit
 | `evidence_bucket_name` | One S3 bucket, under `input/`, `output/`, and `runs/` |
 | `evidence_log_group` | The main log group |
 | `collection_log_groups` | More log groups |
+| `collection_buckets` | More S3 buckets, under the same folders |
 
 `commands` and `code` in `access.yaml` allow more than one place:
 

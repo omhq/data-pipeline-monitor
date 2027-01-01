@@ -15,6 +15,7 @@ ssh_key_name = "your-existing-key-pair"
 evidence_bucket_name  = "your-existing-evidence-bucket"
 evidence_log_group    = "/your/existing/log-group"
 collection_log_groups = [] # More log groups, if you need them.
+collection_buckets    = [] # More buckets, if you need them.
 
 # Where to send alerts. Confirm the email AWS sends you.
 # alert_email = "alerts@example.com"
