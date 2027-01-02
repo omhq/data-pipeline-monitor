@@ -5,10 +5,29 @@ The only things it sends to AWS are its own alerts and a sign that it is running
 
 ## Approve what it can read
 
-On your computer, edit `.local/monitor/config/access.yaml`, then run `make restart`.
-It lists [connectors](NODES.md#connectors). For EC2, edit
-`infra/monitor/terraform.tfvars`, review and apply the plan, then
-[deploy](SETUP.md#install-or-update-the-monitor).
+Access is set in one place: the [connector](NODES.md#connectors). Each one is one system,
+one sign-in or role, and a list of what may be read there. A pipeline can read what the
+connectors in its definition allow, and nothing else.
+
+| On your computer | On the server | What it does |
+| --- | --- | --- |
+| `make connectors` | `make server ARGS="connectors"` | Lists them, and which definitions use them |
+| `make connect NAME=... FILE=...` | `make server-connect NAME=... FILE=...` | Adds or changes one |
+| `make disconnect NAME=...` | `make server-disconnect NAME=...` | Deletes one that nothing live uses |
+
+Changes work within a minute. If you take away something that a live definition needs, that
+definition stops, and `make connect` tells you which.
+
+Any definition can use any connector, whether you or an AI wrote it. So look at the
+connector when you decide what may be read, not at each definition.
+
+Connectors are saved in a database of their own. The running monitor and the AI tools can
+only read it. Only the commands above can change it. It holds no passwords, only where to
+find them.
+
+On the server, the connector called `aws` uses the server's own role, and every
+`make deploy` sets it again. Change it in `infra/monitor/terraform.tfvars`, review and
+apply the plan, then [deploy](SETUP.md#install-or-update-the-monitor).
 
 | EC2 setting | Allows |
 | --- | --- |
@@ -17,20 +36,14 @@ It lists [connectors](NODES.md#connectors). For EC2, edit
 | `collection_log_groups` | More log groups |
 | `collection_buckets` | More S3 buckets, under the same folders |
 
-`commands` and `code` in `access.yaml` allow more than one place:
+Two things allow more than one place:
 
 - A command under `commands` can read whatever the sign-in can, not only the log groups
   and folders you listed. Use a read-only role.
-- `code` lets definitions hold [Python](NODES.md#python). It runs in a closed box, without
-  files, network, or sign-ins. It can read pages on the `websites` you list, and use the
-  connector its node names.
-- The address of a page can carry information out, such as rows from that connector. Only
-  list websites you trust.
-
-`make deploy` doesn't set these up on the server yet.
-
-A definition can only use what is approved here, whether you or an AI wrote it. Nothing in
-the monitor can change `access.yaml`.
+- [Python](NODES.md#python) runs in a closed box, without files, network, or sign-ins, but
+  it can use every connector its node names. The address of a page can carry information
+  out, such as rows from a database. Only add websites you trust. Python is off unless you
+  turn it on in `settings.yaml`.
 
 The monitor saves the IDs and values that a definition asks it to `keep`, for about a
 week. It never saves what is inside a file. Alerts and events show IDs, labels, and
@@ -38,8 +51,8 @@ compared values, so choose ones you are happy to see in an email.
 
 ## What an AI can do
 
-An AI that you [connect](OPERATIONS.md#let-an-ai-do-it) can read what `access.yaml`
-approves, and change definitions. It can't approve more, see a sign-in, or change your
+An AI that you [connect](OPERATIONS.md#let-an-ai-do-it) can read what your
+connectors allow, and change definitions. It can't change a connector, see a sign-in, or change your
 pipelines.
 
 `sample` shows it real log lines, file names, and query results, which then go to the

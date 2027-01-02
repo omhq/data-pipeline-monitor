@@ -30,7 +30,8 @@ added rights.
 
 | Where | What is there |
 | --- | --- |
-| `/config` | Your `access.yaml`. The monitor can't change it. |
+| `/access` | Your connectors, which say what may be read. The monitor can't change them. |
+| `/config` | Your `settings.yaml` and sign-ins. The monitor can't change them. |
 | `/data` | Definitions, events, and what each definition has seen so far. Kept when you update. |
 
 On EC2, it also tells AWS once a minute that it is healthy. If that stops, AWS emails
@@ -79,7 +80,7 @@ When less than 1 GB of disk is free, the monitor reports a problem.
 | Folder | Job |
 | --- | --- |
 | `engine/` | Follows things and judges the rules |
-| `connectors/` | Where to look, and what access was approved: AWS, Snowflake, SQLite |
+| `connectors/` | Where to look, and what access was approved: AWS, Snowflake, SQLite, websites |
 | `readers/` | How to ask: logs, files, SQL, commands, Python, schedules |
 | `nodes/` | Joins the two, and brings records to the engine |
 | `monitor/` | Definitions, alerts, status, commands, and the MCP tools |

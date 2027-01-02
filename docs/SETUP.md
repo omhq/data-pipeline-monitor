@@ -8,21 +8,25 @@ It needs two things from you:
 
 | What | Where it lives |
 | --- | --- |
-| What the monitor may read | `access.yaml` in `.local/monitor/config/`, which Git ignores |
+| What the monitor may read | [Connectors](NODES.md#connectors), which you save in the monitor |
 | What healthy looks like | [Definitions](ENGINE.md), which you save in the monitor |
 
 ## Run on your computer
 
 You need Docker, Make, and AWS CLI v2. Your logs and files stay on AWS.
 
-1. Create `access.yaml`:
+1. Copy the example, and fill in your account, log groups, and S3 folders:
 
    ```bash
-   mkdir -p .local/monitor/config
-   cp access.example.yaml .local/monitor/config/access.yaml
+   mkdir -p .local
+   cp connector.example.yaml .local/aws.yaml
    ```
 
-2. Fill in your account, log groups, and S3 folders.
+2. Save it as a connector called `aws`:
+
+   ```bash
+   make connect NAME=aws FILE=.local/aws.yaml
+   ```
 
 3. Start it:
 
@@ -37,6 +41,15 @@ You need Docker, Make, and AWS CLI v2. Your logs and files stay on AWS.
    make status
    make events
    ```
+
+### Settings
+
+You only need these for email alerts or [Python](NODES.md#python) in definitions. Fill in
+the copy, then run `make restart`:
+
+```bash
+cp settings.example.yaml .local/monitor/config/settings.yaml
+```
 
 ## Run on EC2
 
@@ -76,7 +89,7 @@ make deploy AWS_PROFILE=YOUR_PROFILE SSH_KEY=~/.ssh/YOUR_KEY.pem
 ```
 
 This builds the image, stores it in your private AWS registry (ECR), and starts it on the
-server. The server gets its own `access.yaml` from Terraform. Your AWS sign-in never
+server. The server gets its own settings and its `aws` connector from Terraform. Your AWS sign-in never
 leaves your computer.
 
 Run the same command after changing the access or the code. Events and definitions are
@@ -120,8 +133,8 @@ These steps are for `s3-sqs-lambda`:
    terraform -chdir=infra/pipelines/s3-sqs-lambda output -json pipeline
    ```
 
-   Add them to `access.yaml`, with the bucket as `YOUR_BUCKET/output/`. For EC2, put them
-   in `infra/monitor/terraform.tfvars`.
+   Add them to your connector, with the bucket as `YOUR_BUCKET/output/`, and save it
+   again. For EC2, put them in `infra/monitor/terraform.tfvars`.
 
 4. Start the monitor, then add the pipeline's definition with your account ID in it:
 

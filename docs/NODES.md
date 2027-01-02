@@ -24,37 +24,54 @@ nodes:
 
 ## Connectors
 
-A connector is access that a person approves, in `access.yaml`. A definition can only
-name one. It can't change it, see its secrets, or reach anything that isn't listed. This
-matters when an AI writes the definitions.
+A connector is one place and what may be read there. It is the only thing that gives
+access, and only you can add or change one. A definition can just name it, so an AI that
+writes definitions can't reach anything else.
+
+Write each connector in a file of its own:
 
 ```yaml
-version: 1
-connectors:
-  my_aws:
-    kind: aws
-    account_id: "111111111111"
-    region: us-east-1
-    authentication: {source: instance}
-    log_groups: [/app/uploads, /app/worker]
-    folders: [my-bucket/output/]
-    commands: [cloudwatch get-metric-statistics, sqs get-queue-attributes]
-  warehouse:
-    kind: snowflake
-    account: myorg-myaccount
-    token_file: /config/snowflake-token
-    role: MONITOR
-    warehouse: MONITOR_WH
-    database: ANALYTICS
-code:                          # allows Python in definitions
-  websites: [partner.example.com]
+# my_aws.yaml
+kind: aws
+account_id: "111111111111"
+region: us-east-1
+authentication: {source: file, path: /config/aws.json}
+log_groups: [/app/uploads, /app/worker]
+folders: [my-bucket/output/]
+commands: [cloudwatch get-metric-statistics, sqs get-queue-attributes]
 ```
 
-Use a Snowflake role that can only read. Its user needs a programmatic access
-token and, by default, a network policy.
+```yaml
+# warehouse.yaml
+kind: snowflake
+account: myorg-myaccount
+token_file: /config/snowflake-token
+role: MONITOR
+warehouse: MONITOR_WH
+database: ANALYTICS
+```
 
-On your computer, any of these work. `make deploy` only sets up the AWS log groups and
-folders for now.
+```yaml
+# partner.yaml
+kind: websites
+websites: [partner.example.com]
+```
+
+Then save it. The monitor uses it within a minute:
+
+```bash
+make connect NAME=my_aws FILE=my_aws.yaml
+```
+
+- A definition can use many connectors, and many definitions can use the same one.
+- To give two pipelines different access to one AWS account, make two connectors. Each can
+  have its own role.
+- `make connectors` lists them, and which live definitions use each one.
+- Use a Snowflake role that can only read. Its user needs a programmatic access token and,
+  by default, a network policy.
+
+`make deploy` sets up one AWS connector on the server, called `aws`. Add others with
+`make server-connect`. AWS must allow them too.
 
 ## Readers
 
@@ -66,7 +83,7 @@ A node uses one of these, by its name:
 | `s3_files` | Finds files in an S3 folder, and can look inside | AWS |
 | `command` | Runs an AWS CLI command | AWS |
 | `sql` | Runs a query | Snowflake, SQLite |
-| `python` | Runs Python from the definition, in a closed box | Any, or none |
+| `python` | Runs Python from the definition, in a closed box | Any, several, or none |
 | `schedule` | Says when something is due | None |
 
 ### Logs
@@ -161,6 +178,7 @@ function, `read`:
 ```yaml
 nodes:
   partner_orders:
+    connector: partner
     python: |
       import json
 
@@ -176,17 +194,15 @@ nodes:
 | --- | --- |
 | `job.start_ms`, `job.end_ms` | The time to read. The end is not included |
 | `job.options` | The node's `options` |
-| `job.web(url)` | The text of a page on an approved website |
-| `job.sql(query, values)` | Rows from the node's connector, if it is a database |
-| `job.command(text)` | The answer of an approved command, if it is AWS |
+| `job.web(url)` | The text of a page, from a `websites` connector |
+| `job.sql(query, values)` | Rows, from a database connector |
+| `job.command(text)` | The answer of an approved command, from an AWS connector |
 
-A person allows Python, and each website, in `access.yaml`. Without `code`, no Python
-runs:
+The code can only reach the connectors that its node names. To use more than one, write a
+list, such as `connector: [warehouse, partner]`, with at most one of each sort.
 
-```yaml
-code:
-  websites: [partner.example.com]
-```
+Python is off until you turn it on with `python: true` in
+[`settings.yaml`](SETUP.md#settings).
 
 The code runs in a closed box, so it can come from an AI. It can't open files, use the
 network, start programs, or see a sign-in. It can only ask the monitor for the things

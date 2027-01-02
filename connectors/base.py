@@ -21,6 +21,8 @@ class Connector(ABC):
 
     kind: ClassVar[str]
     settings: ClassVar[tuple[Setting, ...]]
+    # What Python code can ask, such as ``sql`` for ``job.sql``.
+    methods: ClassVar[tuple[str, ...]] = ()
 
     def __init__(self, settings: Mapping[str, Any]) -> None:
         self.setting = settings

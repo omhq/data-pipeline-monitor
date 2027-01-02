@@ -82,13 +82,15 @@ same.
 You need Docker, Make, the AWS CLI, and an AWS profile. On your computer:
 
 ```bash
-mkdir -p .local/monitor/config
-cp access.example.yaml .local/monitor/config/access.yaml
+mkdir -p .local
+cp connector.example.yaml .local/aws.yaml
 ```
 
-In `access.yaml`, list the [places it may read](docs/NODES.md#connectors). Then start:
+In `aws.yaml`, list the [places it may read](docs/NODES.md#connectors). Then save it and
+start:
 
 ```bash
+make connect NAME=aws FILE=.local/aws.yaml
 make up AWS_PROFILE=YOUR_PROFILE
 ```
 
@@ -109,7 +111,7 @@ Then ask for what you want:
 
 Later, ask "What went wrong today?" or "Allow 30 minutes instead."
 
-The AI can only use what you approved in `access.yaml`, and can't change that file. It
+The AI can only use the connectors you saved, and can't change them. It
 sees the records it reads, so approve only what you are happy to share with it. Your AI
 app can ask you before it publishes. See [all the tools](docs/OPERATIONS.md#let-an-ai-do-it)
 and [what an AI can do](docs/ACCESS.md#what-an-ai-can-do).

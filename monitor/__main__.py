@@ -12,12 +12,15 @@ from observations.console import configure_logging, write_json
 from observations.yaml import parse_yaml
 
 from . import events, mcp, service, status
-from .access import load_access
+from .access import Access, load_access
+from .connectors import SavedConnectors
 from .definitions import Definitions
 from .status import DATA
 from .tools import Tools, past
 
 CONFIGURATION = Path("/config")
+# Only writable for connect and disconnect, in a container of their own.
+APPROVALS = Path("/access")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -28,7 +31,7 @@ def parser() -> argparse.ArgumentParser:
         return commands.add_parser(command, help=meaning, description=meaning)
 
     add("run", "Follow every live definition until stopped")
-    add("access", "Check access.yaml and list what it allows")
+    add("settings", "Check settings.yaml")
     add("status", "Say if the monitor is healthy")
     add("mcp", "Let an AI write definitions, over stdin and stdout")
 
@@ -40,6 +43,12 @@ def parser() -> argparse.ArgumentParser:
     listing.add_argument(
         "--current", action="store_true", help="Leave out what was fixed"
     )
+
+    add("connectors", "List every connector, and which definitions use it")
+    connect = add("connect", "Save the YAML on stdin as a connector")
+    connect.add_argument("name")
+    disconnect = add("disconnect", "Delete a connector that nothing uses")
+    disconnect.add_argument("name")
 
     add("readers", "List the ways to read, and the connectors")
     sample = add("sample", "Read a few records from the node on stdin")
@@ -87,6 +96,44 @@ def with_definitions(
         return definitions.try_out(args.name, *past(args.last))
 
 
+def with_connectors(
+    args: argparse.Namespace, access: Access, definitions: Definitions
+) -> Any:
+    saved = SavedConnectors(APPROVALS)
+
+    if args.command == "connectors":
+        return [
+            {
+                "name": name,
+                "used_by": definitions.users(name),
+                "settings": parse_yaml(yaml),
+            }
+            for name, yaml in saved.saved().items()
+        ]
+    if args.command == "disconnect":
+        users = definitions.users(args.name)
+
+        if access.uses(args.name):
+            users.append("settings.yaml")
+        if users:
+            raise InvalidConfiguration(
+                f"{args.name} is still used by {', '.join(users)}"
+            )
+
+        saved.remove(args.name)
+        return {"name": args.name, "deleted": True}
+
+    saved.save(args.name, sys.stdin.read())
+    return {
+        "name": args.name,
+        "saved": True,
+        "allows": access.approved.connectors[args.name].allows(),
+        # Taking access away is always possible, so say what it stops.
+        "definitions_refused": definitions.refused(),
+        "settings_refused": access.problem(),
+    }
+
+
 def answer(args: argparse.Namespace) -> Any:
     if args.command == "status":
         return status.read_status(DATA)
@@ -100,13 +147,17 @@ def answer(args: argparse.Namespace) -> Any:
             current=args.current,
         )
 
-    workbench = Workbench(load_access(CONFIGURATION).approved)
+    access = load_access(CONFIGURATION, APPROVALS)
+    workbench = Workbench(access.approved)
 
-    if args.command == "access":
-        return {
-            "access": "valid",
-            **workbench.approved.describe(),
-        }
+    if args.command == "settings":
+        if problem := access.problem():
+            raise InvalidConfiguration(f"settings.yaml: {problem}")
+
+        return {"settings": "valid"}
+    if args.command in ("connectors", "connect", "disconnect"):
+        with closing(Definitions(DATA, workbench)) as definitions:
+            return with_connectors(args, access, definitions)
     if args.command == "readers":
         return workbench.describe()
     if args.command == "sample":
@@ -127,9 +178,10 @@ def main() -> None:
 
     try:
         if args.command == "run":
-            service.run(CONFIGURATION, DATA)
+            service.run(CONFIGURATION, APPROVALS, DATA)
         elif args.command == "mcp":
-            workbench = Workbench(load_access(CONFIGURATION).approved)
+            access = load_access(CONFIGURATION, APPROVALS)
+            workbench = Workbench(access.approved)
 
             with closing(Definitions(DATA, workbench)) as definitions:
                 mcp.serve(

@@ -25,6 +25,8 @@ def check_query(statement: str) -> None:
 class Database(Connector):
     """Anything that answers SQL. Give it a login that can only read."""
 
+    methods = ("sql",)
+
     @abstractmethod
     def query(
         self, statement: str, values: Sequence[object], deadline: Deadline

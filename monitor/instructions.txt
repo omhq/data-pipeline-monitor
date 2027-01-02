@@ -2,7 +2,7 @@ Data Pipeline Monitor follows files, orders, or anything else with an ID through
 
 To write one:
 1. Call guide for "definitions" and for "nodes". They explain the YAML.
-2. Call readers to see what a person has approved. A definition can't reach anything else. If something you need is missing, ask the person to add it to access.yaml. You can't change it.
+2. Call readers to see what a person has approved. A definition can't reach anything else. If something you need is missing, ask the person to add or change a connector with make connect, and give them its YAML. You can't do that yourself.
 3. Call sample on each node until you know what its records really look like. Don't guess field names.
 4. Call save_draft. It says what is wrong and where.
 5. Call try_draft over a few hours. Check that complete is true, that no node has a problem, that no count in events_seen is zero without a reason, and that what it found is real and not a mistake in the rules. Change the draft and try again until it is right.

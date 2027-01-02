@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from nodes.node import connector_names
 from nodes.workbench import TRY_SECONDS, Workbench
 from observations.configuration import InvalidConfiguration, name
 from observations.yaml import parse_yaml
@@ -101,6 +102,29 @@ class Definitions:
                 "SELECT name, number, yaml FROM live JOIN versions "
                 "USING (name, number) ORDER BY name"
             )
+        }
+
+    def users(self, connector: str) -> list[str]:
+        """List the live definitions that read through a connector."""
+        return [
+            identifier
+            for identifier, version in self.live().items()
+            if any(
+                connector in connector_names(node.get("connector"))
+                for node in parse_yaml(version.yaml)["nodes"].values()
+            )
+        ]
+
+    def refused(self) -> dict[str, str]:
+        """Say which live definitions ask for more than is approved."""
+        answers = {
+            identifier: self.workbench.check(parse_yaml(version.yaml))
+            for identifier, version in self.live().items()
+        }
+        return {
+            identifier: answer["problem"]
+            for identifier, answer in answers.items()
+            if not answer["valid"]
         }
 
     def show(

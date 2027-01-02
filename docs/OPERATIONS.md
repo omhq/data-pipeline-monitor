@@ -11,7 +11,8 @@ Run these from the project folder on your computer.
 | See its messages | `make logs` | `make server-logs` |
 | Stop | `make down` | `make server-stop` |
 | Start | `make up` | `make server-start` |
-| Use a changed `access.yaml` | `make restart` | `make deploy` |
+| Change what it may read | `make connect` | [See how](ACCESS.md#approve-what-it-can-read) |
+| Use a changed `settings.yaml` | `make restart` | `make deploy` |
 
 `make up`, `make deploy`, and `make server` need your AWS profile. The server ones also
 need your key. To avoid typing them each time, set them once in your terminal:
@@ -49,8 +50,8 @@ Warnings are saved as events but not emailed. A new definition starts by reading
 hour, or its `lookback`, so its first email can be about that time. Stopping the monitor
 yourself also sends an email.
 
-To get pipeline alerts from your own computer too, add `alerts` to `access.yaml`, as in
-`access.example.yaml`.
+To get pipeline alerts from your own computer too, add `alerts` to
+[`settings.yaml`](SETUP.md#settings).
 
 ## Change what is monitored
 
@@ -121,7 +122,7 @@ within 20 minutes of being placed."
 
 `publish` and `stop` change what you get alerts about. To approve those yourself, leave
 them out of the tools that your AI app may use without asking. No tool can change
-`access.yaml`, but the AI sees the records it reads. See
+a connector, but the AI sees the records it reads. See
 [access and safety](ACCESS.md#what-an-ai-can-do).
 
 If it can't connect, run `make mcp` yourself. It should wait and print nothing. Press
@@ -209,7 +210,7 @@ should give a `bad` event, and nothing else should.
    terraform -chdir=infra/pipelines/lambda-s3 apply pipeline.tfplan
    ```
 
-2. Let the monitor read it. Add its bucket and log group to `access.yaml`. For EC2, add
+2. Let the monitor read it. Add its bucket and log group to your connector. For EC2, add
    them to `collection_buckets` and `collection_log_groups` in
    `infra/monitor/terraform.tfvars`, apply the plan, and run `make deploy`.
 
@@ -238,7 +239,8 @@ Run the status command. It lists any issues. Then look at the messages with
 | Issue | What to do |
 | --- | --- |
 | `node_unreadable` | The reason is shown. `not_found` means it doesn't exist. Otherwise, check the sign-in and what it may read. Nothing is called missing until it works again. |
-| `definition_refused` | `access.yaml` no longer allows what a definition uses. The messages say what. |
+| `definition_refused` | No connector allows what a definition uses. The messages say what. |
+| `settings_refused` | Alerts or the heartbeat can't use their connector. The reason is shown. |
 | `checks_of_NAME_failed` | Look at the messages for the reason |
 | `alerts_failed`, `heartbeat_failed` | Check that the AWS sign-in may send them |
 | `low_disk` | Less than 1 GB is free |
@@ -251,10 +253,12 @@ If `make server` can't connect, check that `ssh_cidr` still matches your IP addr
 
 ## Start fresh
 
-This deletes all events and saved definitions on your computer. Keep your own copy of
+This deletes all events and saved definitions on your computer. Your connectors stay. Keep your own copy of
 the YAML files.
 
 ```bash
 make down
 docker volume rm hermes-data-reliability_data
 ```
+
+To delete the connectors too, also remove `hermes-data-reliability_access`.

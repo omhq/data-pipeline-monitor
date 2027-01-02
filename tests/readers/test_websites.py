@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from collector.execution import Deadline
 from connectors.errors import ReadError, TooMuch
-from connectors.websites import Websites
+from connectors.websites import Websites, websites
 from observations.configuration import InvalidConfiguration
 
 
@@ -54,7 +54,9 @@ class WebsiteTests(unittest.TestCase):
                 "127.0.0.1", server.server_port, timeout=timeout
             )
 
-        self.websites = Websites(("example.com", "two.example.com"), connect)
+        self.websites = Websites(
+            {"websites": ("example.com", "two.example.com")}, connect
+        )
 
     def read(self, url: str) -> str:
         return self.websites.read(url, Deadline(10))
@@ -117,7 +119,7 @@ class WebsiteTests(unittest.TestCase):
                 self.subTest(name=name),
                 self.assertRaisesRegex(InvalidConfiguration, "as example.com"),
             ):
-                Websites.parse([name])
+                websites([name])
 
 
 if __name__ == "__main__":

@@ -16,23 +16,25 @@ output "repository_url" {
   value       = aws_ecr_repository.monitor.repository_url
 }
 
-output "access" {
-  description = "The server's access.yaml. It holds no secrets."
+output "connector" {
+  description = "What the server may read with its own role. It holds no secrets."
+  value = {
+    kind       = "aws"
+    account_id = var.expected_account_id
+    region     = var.aws_region
+    authentication = {
+      source        = "instance"
+      principal_arn = aws_iam_role.monitor.arn
+    }
+    log_groups = local.approved_logs
+    folders    = local.approved_folders
+  }
+}
+
+output "settings" {
+  description = "The server's settings.yaml."
   value = {
     version = 1
-    connectors = {
-      aws = {
-        kind       = "aws"
-        account_id = var.expected_account_id
-        region     = var.aws_region
-        authentication = {
-          source        = "instance"
-          principal_arn = aws_iam_role.monitor.arn
-        }
-        log_groups = local.approved_logs
-        folders    = local.approved_folders
-      }
-    }
     alerts = {
       connector = "aws"
       topic_arn = aws_sns_topic.alerts.arn

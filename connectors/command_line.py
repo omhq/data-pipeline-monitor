@@ -56,6 +56,8 @@ def written(option: str, values: list[str]) -> str:
 class CommandLine(Connector):
     """Anything with a command line that answers in JSON."""
 
+    methods = ("command",)
+
     @abstractmethod
     def check_command(self, text: str) -> None:
         """Refuse a command that a person has not approved."""

@@ -2,17 +2,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from observations.configuration import (
-    InvalidConfiguration,
-    fields,
-    name,
-    within,
-)
+from observations.configuration import InvalidConfiguration
 from observations.settings import anything_named, read_settings
 
 from .base import Connector
 from .registry import CONNECTORS
-from .websites import Websites
 
 
 @dataclass
@@ -20,23 +14,8 @@ class Approved:
     """Everything that a person has approved for definitions to use."""
 
     connectors: Mapping[str, Connector]
-    # Whether definitions may hold Python, and which pages it may read.
-    code: Websites | None = None
-
-    @classmethod
-    def parse(cls, connectors: object, code: object = None) -> Approved:
-        found = {}
-
-        for identifier, value in anything_named(connectors).items():
-            with within(f"connectors.{name(identifier)}"):
-                found[identifier] = make_connector(value)
-
-        with within("code"):
-            if code is None:
-                return cls(found)
-
-            raw = fields(code, set(), {"websites"})
-            return cls(found, Websites.parse(raw.get("websites", [])))
+    # Whether definitions may hold Python.
+    python: bool = False
 
     def connector[T: Connector](
         self, identifier: object, wanted: type[T]
@@ -67,10 +46,7 @@ class Approved:
                 key: {"kind": item.kind, **item.allows()}
                 for key, item in self.connectors.items()
             },
-            "code": {
-                "allowed": self.code is not None,
-                "websites": list(self.code.allowed) if self.code else [],
-            },
+            "python_allowed": self.python,
         }
 
 

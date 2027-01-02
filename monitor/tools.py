@@ -196,8 +196,8 @@ class Tools:
             Tool(
                 "readers",
                 "List the ways to read records with their settings, and the "
-                "connectors, log groups, folders, and websites that a person "
-                "has approved.",
+                "connectors that a person has approved, with what each one "
+                "allows.",
                 lambda _: self.definitions.workbench.describe(),
             ),
             Tool(
