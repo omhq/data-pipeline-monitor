@@ -1,6 +1,5 @@
 import argparse
 import sys
-import time
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -8,17 +7,17 @@ from typing import Any
 from collector.execution import CollectionError
 from engine.records import LEVELS
 from nodes.workbench import Workbench
-from observations.configuration import InvalidConfiguration, duration
+from observations.configuration import InvalidConfiguration
 from observations.console import configure_logging, write_json
 from observations.yaml import parse_yaml
 
-from . import events, service, status
+from . import events, mcp, service, status
 from .access import load_access
 from .definitions import Definitions
 from .status import DATA
+from .tools import Tools, past
 
 CONFIGURATION = Path("/config")
-MAX_LAST_SECONDS = 31 * 86400
 
 
 def parser() -> argparse.ArgumentParser:
@@ -31,6 +30,7 @@ def parser() -> argparse.ArgumentParser:
     add("run", "Follow every live definition until stopped")
     add("access", "Check access.yaml and list what it allows")
     add("status", "Say if the monitor is healthy")
+    add("mcp", "Let an AI write definitions, over stdin and stdout")
 
     listing = add("events", "List the newest events")
     listing.add_argument("--level", action="append", choices=LEVELS)
@@ -67,12 +67,6 @@ def parser() -> argparse.ArgumentParser:
     return found
 
 
-def past(value: str) -> tuple[int, int]:
-    """Return the start and end of the time before now."""
-    end_ms = int(time.time() * 1000)
-    return end_ms - duration(value, 60, MAX_LAST_SECONDS) * 1000, end_ms
-
-
 def with_definitions(
     args: argparse.Namespace, workbench: Workbench
 ) -> dict[str, Any] | list[dict[str, Any]]:
@@ -90,14 +84,7 @@ def with_definitions(
         if args.command == "show":
             return definitions.show(args.name, args.version)
 
-        found = definitions.show(args.name)
-
-    start_ms, end_ms = past(args.last)
-    return {
-        "name": found["name"],
-        "tried": found["showing"],
-        **workbench.try_out(parse_yaml(found["yaml"]), start_ms, end_ms),
-    }
+        return definitions.try_out(args.name, *past(args.last))
 
 
 def answer(args: argparse.Namespace) -> Any:
@@ -141,6 +128,13 @@ def main() -> None:
     try:
         if args.command == "run":
             service.run(CONFIGURATION, DATA)
+        elif args.command == "mcp":
+            workbench = Workbench(load_access(CONFIGURATION).approved)
+
+            with closing(Definitions(DATA, workbench)) as definitions:
+                mcp.serve(
+                    Tools(definitions, DATA), sys.stdin.buffer, sys.stdout
+                )
         elif args.command == "events":
             # One event on each line reads best in a terminal.
             for item in answer(args):

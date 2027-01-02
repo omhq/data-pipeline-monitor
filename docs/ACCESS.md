@@ -36,6 +36,19 @@ The monitor saves the IDs and values that a definition asks it to `keep`, for ab
 week. It never saves what is inside a file. Alerts and events show IDs, labels, and
 compared values, so choose ones you are happy to see in an email.
 
+## What an AI can do
+
+An AI that you [connect](OPERATIONS.md#let-an-ai-do-it) can read what `access.yaml`
+approves, and change definitions. It can't approve more, see a sign-in, or change your
+pipelines.
+
+`sample` shows it real log lines, file names, and query results, which then go to the
+company that runs the AI. Only approve data you are happy to share with it. Records could
+also hold text that tries to mislead an AI, so look at what it published.
+
+It opens no port. Your AI app starts it through Docker on your computer, or through SSH on
+the server, so only someone who already has that access can use it.
+
 ## Your AWS sign-in
 
 - On your computer, it uses a copy of the AWS profile you choose, never your default

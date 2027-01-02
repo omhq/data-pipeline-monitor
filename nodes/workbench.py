@@ -1,6 +1,6 @@
 import time
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import closing
 from dataclasses import asdict
 from itertools import islice
@@ -11,15 +11,17 @@ from connectors.approved import Approved
 from connectors.errors import ReadError
 from engine.definition import Definition, parse
 from engine.engine import Engine
+from engine.records import Finding
 from engine.store import Store
 from observations.configuration import InvalidConfiguration
 from readers.base import Span
 from readers.registry import READERS
+from readers.times import iso
 
 from .node import create_nodes, describe_reader
 from .runner import READ_SECONDS, Runner
 
-MAX_FINDINGS = 200
+EXAMPLES_PER_RULE = 5
 TRY_SECONDS = 300
 
 
@@ -143,9 +145,7 @@ class Workbench:
                         for item in findings
                     )
                 ),
-                "findings": [
-                    asdict(item) for item in findings if item.level != "good"
-                ][:MAX_FINDINGS],
+                "examples": examples(findings),
             }
 
 
@@ -157,6 +157,32 @@ def seen(definition: Definition, store: Store) -> dict[str, int]:
         for pipeline in definition.pipelines.values()
         for event in pipeline.events
     }
+
+
+def examples(findings: Iterable[Finding]) -> list[dict[str, Any]]:
+    """Show the newest few problems of every rule, oldest first."""
+    shown: Counter[tuple[str, str, str]] = Counter()
+    picked = []
+
+    for item in reversed(sorted(findings, key=lambda item: item.at_ms)):
+        kind = item.pipeline, item.rule, item.level
+        shown[kind] += 1
+
+        if item.level != "good" and shown[kind] <= EXAMPLES_PER_RULE:
+            picked.append(
+                {
+                    "level": item.level,
+                    "at": iso(item.at_ms),
+                    "pipeline": item.pipeline,
+                    "rule": item.rule,
+                    "thing": item.thing,
+                    "label": item.label,
+                    "message": item.message,
+                    "recovered": item.recovered,
+                }
+            )
+
+    return picked[::-1]
 
 
 def explain(error: Exception) -> str:

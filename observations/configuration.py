@@ -46,7 +46,10 @@ def name(value: object) -> str:
     if type(value) is not str or not re.fullmatch(
         r"[a-z][a-z0-9_]{0,47}", value
     ):
-        raise InvalidConfiguration("Use a named configuration identifier")
+        raise InvalidConfiguration(
+            "Use an identifier of a-z, 0-9, and _, up to 48 long, that "
+            "starts with a letter"
+        )
 
     return value
 

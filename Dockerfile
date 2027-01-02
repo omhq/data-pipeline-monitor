@@ -22,6 +22,7 @@ COPY connectors connectors
 COPY readers readers
 COPY nodes nodes
 COPY monitor monitor
+COPY docs/ENGINE.md docs/NODES.md docs/
 ENV PYTHONDONTWRITEBYTECODE=1
 USER monitor
 VOLUME /data

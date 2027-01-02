@@ -71,6 +71,8 @@ make try NAME=orders
 make publish NAME=orders
 ```
 
+Or [let an AI do all of that](docs/OPERATIONS.md#let-an-ai-do-it) through MCP.
+
 See what it found:
 
 ```bash

@@ -11,8 +11,8 @@ FILE ?=
 export AWS_PROFILE SSH_KEY
 
 .PHONY: help credentials config up down restart status events logs \
-	definitions draft try publish stop \
-	deploy server server-logs server-start server-stop server-ssh \
+	definitions draft try publish stop mcp \
+	deploy server mcp-server server-logs server-start server-stop server-ssh \
 	hermes-configure hermes-up hermes-down hermes-status hermes-login \
 	hermes-chat hermes-shell test check format dev
 
@@ -30,6 +30,7 @@ help:
 	  '  make try NAME=orders ARGS="--last 6h"      See what it would have said' \
 	  '  make publish NAME=orders                   Make it live' \
 	  '  make stop NAME=orders                      Stop following it' \
+	  '  make mcp | mcp-server                      For an AI app to do all of this' \
 	  'On the EC2 server (add AWS_PROFILE=... SSH_KEY=...):' \
 	  '  make deploy                                Install or update the monitor' \
 	  '  make server ARGS="status"                  Run a monitor command there' \
@@ -70,6 +71,13 @@ draft:
 try publish stop:
 	@test -n "$(NAME)" || { echo 'Set NAME.' >&2; exit 1; }
 	@$(MONITOR) $@ "$(NAME)" $(ARGS)
+
+# An AI app starts these two, and speaks MCP with them.
+mcp:
+	@$(MONITOR) mcp
+
+mcp-server:
+	@deploy/server.sh monitor mcp
 
 logs:
 	$(COMPOSE) logs --follow monitor

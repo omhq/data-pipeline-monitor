@@ -89,6 +89,44 @@ make server ARGS="try orders --last 6h"
 make server ARGS="publish orders"
 ```
 
+## Let an AI do it
+
+An AI app that supports MCP, such as Claude Code, can write, try, and publish definitions
+for you. Connect it once, from the project folder on your computer, with the monitor
+running:
+
+```bash
+claude mcp add pipeline-monitor -- make -sC "$PWD" mcp
+```
+
+Or connect it to the monitor on the server:
+
+```bash
+claude mcp add pipeline-monitor-server -- make -sC "$PWD" mcp-server \
+  AWS_PROFILE=YOUR_PROFILE SSH_KEY="$HOME/.ssh/YOUR_KEY.pem"
+```
+
+Then ask for what you want, such as "Watch the files in my-bucket/output. Each one must
+be loaded within 20 minutes."
+
+| Tool | What it does |
+| --- | --- |
+| `guide`, `readers` | Explains the YAML, and lists what you approved |
+| `sample` | Reads a few real records |
+| `save_draft`, `discard_draft` | Saves a draft and lists its mistakes, or throws it away |
+| `try_draft` | Runs a draft over past time |
+| `publish`, `stop` | Makes a definition live, or stops following it |
+| `list_definitions`, `show_definition` | Shows what is saved |
+| `events`, `status` | Shows what was found, and if the monitor is healthy |
+
+`publish` and `stop` change what you get alerts about. To approve those yourself, leave
+them out of the tools that your AI app may use without asking. No tool can change
+`access.yaml`, but the AI sees the records it reads. See
+[access and safety](ACCESS.md#what-an-ai-can-do).
+
+If it can't connect, run `make mcp` yourself. It should wait and print nothing. Press
+Ctrl+C to stop.
+
 ## Renew your AWS sign-in
 
 The monitor on your computer uses a copy of your sign-in, which can expire. The server

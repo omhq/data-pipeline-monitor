@@ -82,7 +82,7 @@ When less than 1 GB of disk is free, the monitor reports a problem.
 | `connectors/` | Where to look, and what access was approved: AWS, Snowflake, SQLite |
 | `readers/` | How to ask: logs, files, SQL, commands, Python, schedules |
 | `nodes/` | Joins the two, and brings records to the engine |
-| `monitor/` | Definitions, alerts, status, and commands |
+| `monitor/` | Definitions, alerts, status, commands, and the MCP tools |
 | `collector/` | Runs AWS CLI commands, and reads logs for Hermes |
 | `observations/` | Shared helpers, file checks, and stored logs for Hermes |
 | `aws_access/` | Signs in to AWS |
@@ -102,5 +102,7 @@ The first eight never depend on the Hermes code or the older checks.
   and no new kind of node.
 - **New kind of rule:** add a condition in `engine/rules.py` and its settings in
   `engine/definition.py`.
+- **New MCP tool:** add it to `monitor/tools.py`. `monitor/mcp.py` only speaks the
+  protocol.
 - **New Hermes tool:** add a service in `tool_boundary/services/`, list it in
   `tool_boundary/registered.py`, and add its plugin in `investigator/tools/`.

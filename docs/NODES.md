@@ -216,27 +216,17 @@ about right now can't be tried on the past.
 With `window`, every record gets a field `window`, which is when it started. See
 [compare totals](ENGINE.md#compare-totals).
 
-## Writing a definition with AI
+## Try a node
 
-Every step is one command with a JSON answer, so an AI can do all of it. Run them in
-the monitor's container, as `docker compose exec -T monitor
-/opt/monitor/bin/python -m monitor COMMAND`, or on the server with
-`make server ARGS="COMMAND"`.
+See a few real records before you write any rules. On your computer:
 
-| Command | What it does |
-| --- | --- |
-| `readers` | Lists the readers, their settings, and the connectors |
-| `sample` | Reads a few real records from the node you send it |
-| `draft NAME` | Saves the YAML you send it, and says what is wrong and where |
-| `try NAME` | Runs a draft over past time and returns what it would say |
-| `publish NAME` | Makes the draft live |
-| `discard NAME` | Throws a draft away |
-| `definitions`, `show NAME` | Lists what is saved, or shows one |
-| `stop NAME` | Stops following one |
-| `events`, `status` | Shows what was found, and if every node can be read |
+```bash
+echo '{connector: my_aws, cloudwatch_logs: /app/uploads}' | \
+  docker compose exec -T monitor /opt/monitor/bin/python -m monitor sample --last 1h
+```
 
-None of them can change `access.yaml`. In the code, `nodes/workbench.py` and
-`monitor/definitions.py` do this work.
+On the server, use `make server ARGS="sample --last 1h"` the same way. An AI can do this
+[through MCP](OPERATIONS.md#let-an-ai-do-it).
 
 ## When a read fails
 

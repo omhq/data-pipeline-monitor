@@ -123,7 +123,7 @@ class WindowTests(unittest.TestCase):
         found = Workbench(self.found).try_out(DEFINITION, HOUR, 13 * HOUR)
         self.assertTrue(found["complete"], found)
         self.assertEqual(
-            [item["thing"] for item in found["findings"]],
+            [item["thing"] for item in found["examples"]],
             ["1970-01-01T06:00:00.000Z"],
         )
 

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from nodes.workbench import Workbench
+from nodes.workbench import TRY_SECONDS, Workbench
 from observations.configuration import InvalidConfiguration, name
 from observations.yaml import parse_yaml
 
@@ -144,6 +144,25 @@ class Definitions:
             }
             for identifier, found in sorted(numbers.items())
         ]
+
+    def try_out(
+        self,
+        identifier: str,
+        start_ms: int,
+        end_ms: int,
+        *,
+        number: int | None = None,
+        seconds: float = TRY_SECONDS,
+    ) -> dict[str, Any]:
+        """Run the draft, or a version, over past time. Nothing is saved."""
+        found = self.show(identifier, number)
+        return {
+            "name": identifier,
+            "tried": found["showing"],
+            **self.workbench.try_out(
+                parse_yaml(found["yaml"]), start_ms, end_ms, seconds
+            ),
+        }
 
     # Changing
 

@@ -197,7 +197,7 @@ class WorkbenchTests(unittest.TestCase):
     def test_try_out_replays_the_past(self) -> None:
         answer = self.bench.try_out(definition(), 0, 3 * HOUR)
         self.assertTrue(answer["complete"])
-        self.assertEqual([item["thing"] for item in answer["findings"]], ["b"])
+        self.assertEqual([item["thing"] for item in answer["examples"]], ["b"])
         self.assertEqual(
             answer["events_seen"], {"jobs.started": 3, "jobs.done": 1}
         )
