@@ -160,7 +160,8 @@ class FileTests(unittest.TestCase):
         self.assertEqual(found["zip_complete"].level, "good")
         self.assertEqual(found["zip_contents_loaded"].level, "bad")
         self.assertIn(
-            "1 of 2 unpacks_to loaded", found["zip_contents_loaded"].message
+            "1 of 2 unpacks_to loaded or unpacked (missing: two)",
+            found["zip_contents_loaded"].message,
         )
         self.assertEqual(self.levels()["reached_the_end", "two"], "bad")
 

@@ -10,7 +10,7 @@ from monitor.tools import Tools
 from .support import MonitorTestCase, jobs
 
 NODE = "connector: aws\ncloudwatch_logs: /app"
-CURRENT = {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}
+META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}
 
 
 class McpTests(MonitorTestCase):
@@ -29,7 +29,7 @@ class McpTests(MonitorTestCase):
             "jsonrpc": "2.0",
             "id": 7,
             "method": method,
-            "params": parameters,
+            "params": {"_meta": META, **parameters},
         }
         (answer,) = self.send(json.dumps(message).encode() + b"\n")
         self.assertEqual(answer["id"], 7)
@@ -46,28 +46,31 @@ class McpTests(MonitorTestCase):
         self.assertTrue(answer["result"]["isError"])
         return answer["result"]["content"][0]["text"]
 
-    def test_older_and_newer_clients_can_both_connect(self) -> None:
-        older = self.ask("initialize", protocolVersion="2025-06-18")
-        self.assertEqual(older["result"]["protocolVersion"], "2025-06-18")
-        unknown = self.ask("initialize", protocolVersion="1999-01-01")
-        self.assertEqual(unknown["result"]["protocolVersion"], "2025-11-25")
+    def test_a_client_can_connect(self) -> None:
+        found = self.ask("server/discover")["result"]
+        self.assertEqual(found["supportedVersions"], ["2026-07-28"])
+        self.assertIn("save_draft", found["instructions"])
 
-        newer = self.ask("server/discover", **CURRENT)["result"]
-        self.assertEqual(newer["supportedVersions"], ["2026-07-28"])
-        self.assertIn("save_draft", newer["instructions"])
+    def test_another_version_is_refused_with_advice(self) -> None:
+        other = {"io.modelcontextprotocol/protocolVersion": "2099-01-01"}
 
-        meta = {"io.modelcontextprotocol/protocolVersion": "2099-01-01"}
-        refused = self.ask("tools/list", _meta=meta)
-        self.assertEqual(refused["error"]["code"], -32022)
+        for method, meta in (("tools/list", other), ("initialize", {})):
+            error = self.ask(method, _meta=meta)["error"]
+            self.assertEqual(error["code"], -32022)
+            self.assertIn("need an update", error["message"])
 
     def test_what_is_not_a_request_does_not_stop_it(self) -> None:
+        def request(method: str, parameters: object) -> bytes:
+            message = {"id": 1, "method": method, "params": parameters}
+            return json.dumps(message).encode() + b"\n"
+
         answers = self.send(
             b"nonsense\n",
             b"[]\n",
-            b'{"jsonrpc": "2.0", "method": "notifications/initialized"}\n',
-            b'{"jsonrpc": "2.0", "id": 1, "method": "other"}\n',
-            b'{"jsonrpc": "2.0", "id": 2, "method": "ping", "params": 3}\n',
-            b'{"jsonrpc": "2.0", "id": 3, "method": "ping"}\n',
+            b'{"method": "notifications/cancelled"}\n',
+            request("other", {"_meta": META}),
+            request("tools/list", 3),
+            request("tools/list", {"_meta": META}),
             b" " * (MAX_MESSAGE_BYTES + 1),
         )
         self.assertEqual(

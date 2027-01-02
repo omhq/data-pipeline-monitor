@@ -16,8 +16,8 @@ from engine.store import Store
 from observations.configuration import InvalidConfiguration
 from readers.base import Span
 from readers.registry import READERS
-from readers.times import iso
 
+from .events import describe_event
 from .node import create_nodes, describe_reader
 from .runner import READ_SECONDS, Runner
 
@@ -145,7 +145,7 @@ class Workbench:
                         for item in findings
                     )
                 ),
-                "examples": examples(findings),
+                "examples": examples(store, findings),
             }
 
 
@@ -159,7 +159,9 @@ def seen(definition: Definition, store: Store) -> dict[str, int]:
     }
 
 
-def examples(findings: Iterable[Finding]) -> list[dict[str, Any]]:
+def examples(
+    store: Store, findings: Iterable[Finding]
+) -> list[dict[str, Any]]:
     """Show the newest few problems of every rule, oldest first."""
     shown: Counter[tuple[str, str, str]] = Counter()
     picked = []
@@ -169,18 +171,7 @@ def examples(findings: Iterable[Finding]) -> list[dict[str, Any]]:
         shown[kind] += 1
 
         if item.level != "good" and shown[kind] <= EXAMPLES_PER_RULE:
-            picked.append(
-                {
-                    "level": item.level,
-                    "at": iso(item.at_ms),
-                    "pipeline": item.pipeline,
-                    "rule": item.rule,
-                    "thing": item.thing,
-                    "label": item.label,
-                    "message": item.message,
-                    "recovered": item.recovered,
-                }
-            )
+            picked.append(describe_event(store, item))
 
     return picked[::-1]
 

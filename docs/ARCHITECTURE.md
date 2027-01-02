@@ -39,7 +39,8 @@ you.
 
 ## Events
 
-Each event has a level, a pipeline, a rule, the thing it is about, and a short message.
+Each event has a level, a pipeline, a rule, the thing it is about, a short message,
+and a trace of what happened to that thing.
 
 - The same problem is not reported twice. A late file gets one bad event, then
   one good event when it arrives.

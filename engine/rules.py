@@ -14,6 +14,7 @@ type Verdict = bool | None
 
 OWN: Path = ()
 ITSELF = ""
+MAX_NAMED = 3
 
 
 @dataclass(frozen=True)
@@ -256,7 +257,23 @@ class ExpectEvery(Condition):
         if verdict is None:
             return f"nothing found through {self.link}"
 
-        return f"{having} of {members} {self.link} " + " or ".join(self.any_of)
+        text = f"{having} of {members} {self.link} " + " or ".join(self.any_of)
+        return (
+            text if verdict else f"{text} (missing: {self.lacking(situation)})"
+        )
+
+    def lacking(self, situation: Situation) -> str:
+        """Name a few of the linked things that are still waited for."""
+        names = sorted(
+            # Members are "thing:ID", or "unseen:step:name:value".
+            member.split(":", 3 if member.startswith("unseen:") else 1)[-1]
+            for (path, member), latest in situation.states.items()
+            if path == self.path
+            and not any(event in latest for event in self.any_of)
+        )
+        shown = ", ".join(show(name) for name in names[:MAX_NAMED])
+        more = len(names) - MAX_NAMED
+        return f"{shown} and {more:,} more" if more > 0 else shown
 
 
 @dataclass(frozen=True)

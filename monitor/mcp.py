@@ -8,10 +8,7 @@ SERVER = {"name": "data-pipeline-monitor", "version": "1"}
 INSTRUCTIONS = Path(__file__).with_name("instructions.txt")
 MAX_MESSAGE_BYTES = 1024 * 1024
 
-# Newer clients name the protocol in every request. Older ones agree on it
-# first, with a request called initialize.
-CURRENT = ("2026-07-28",)
-OLDER = ("2025-11-25", "2025-06-18", "2024-11-05")
+VERSION = "2026-07-28"
 META = "io.modelcontextprotocol"
 # What the server offers never changes while it runs.
 LASTING = {"ttlMs": 3_600_000, "cacheScope": "private"}
@@ -91,17 +88,13 @@ def answer(tools: Tools, method: str, parameters: object) -> dict[str, Any]:
     check_version(parameters)
 
     match method:
-        case "initialize":
-            return welcome(parameters.get("protocolVersion"))
         case "server/discover":
             return {
-                "supportedVersions": list(CURRENT),
+                "supportedVersions": [VERSION],
                 "capabilities": {"tools": {}},
                 "instructions": INSTRUCTIONS.read_text(),
                 **LASTING,
             }
-        case "ping":
-            return {}
         case "tools/list":
             return {"tools": tools.describe(), **LASTING}
         case "tools/call":
@@ -111,26 +104,19 @@ def answer(tools: Tools, method: str, parameters: object) -> dict[str, Any]:
 
 
 def check_version(parameters: dict[str, Any]) -> None:
+    """Every request names the version of MCP that it uses."""
     meta = parameters.get("_meta")
     wanted = (
         meta.get(f"{META}/protocolVersion") if type(meta) is dict else None
     )
 
-    if wanted is not None and wanted not in CURRENT:
+    if wanted != VERSION:
         raise Refused(
             WRONG_VERSION,
-            "Unsupported protocol version",
-            {"supported": list(CURRENT), "requested": wanted},
+            f"Use an AI app that supports MCP {VERSION}. Yours may need an "
+            "update",
+            {"supported": [VERSION], "requested": wanted or "none"},
         )
-
-
-def welcome(wanted: object) -> dict[str, Any]:
-    return {
-        "protocolVersion": wanted if wanted in OLDER else OLDER[0],
-        "capabilities": {"tools": {}},
-        "serverInfo": SERVER,
-        "instructions": INSTRUCTIONS.read_text(),
-    }
 
 
 def call(tools: Tools, parameters: dict[str, Any]) -> dict[str, Any]:

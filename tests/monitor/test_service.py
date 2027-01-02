@@ -79,6 +79,23 @@ class ServiceTests(MonitorTestCase):
         self.assertEqual(self.levels(thing="b", limit=1), [("b", "good")])
         self.assertEqual(self.levels(pipeline="other"), [])
 
+    def test_an_event_shows_what_happened_to_the_thing(self) -> None:
+        self.start()
+        self.say(60, at="start", job="a")
+        self.say(40, at="done", job="a")
+        self.say(40, at="done", job="b")
+        self.publish("jobs", jobs())
+        self.service.cycle()
+        late, _ = events.read_events(self.data, thing="a")
+        self.assertEqual(late["level"], "bad")
+        self.assertTrue(late["trace_complete"])
+        # The trace goes on after the problem, so it shows the recovery too.
+        self.assertEqual(
+            [step["event"] for step in late["trace"]], ["started", "done"]
+        )
+        self.assertLess(late["trace"][0]["at"], late["at"])
+        self.assertLess(late["at"], late["trace"][1]["at"])
+
     def test_a_source_that_stays_unreadable_is_an_issue(self) -> None:
         self.start()
         self.publish("jobs", jobs())

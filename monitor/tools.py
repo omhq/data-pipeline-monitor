@@ -255,7 +255,9 @@ class Tools:
             ),
             Tool(
                 "events",
-                "List the newest events of live definitions, oldest first.",
+                "List the newest events, oldest first. Each has a trace: "
+                "what happened to the thing, step by step, with the values "
+                "that the definition keeps.",
                 self.events,
                 (
                     Setting(

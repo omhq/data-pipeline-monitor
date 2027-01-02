@@ -31,6 +31,11 @@ make events ARGS="--current --level bad"
 make events ARGS="--thing incoming/orders-123.json"
 ```
 
+Each event has a `trace`: what happened to that file or order, step by step, with the
+[values you keep](ENGINE.md#example). It goes on after the problem, so you can see if a
+late file did arrive. It has at most ten steps before the event and ten after. If some are
+left out, `trace_complete` is `false`.
+
 `--current` leaves out what was fixed since. `--thing` shows everything about one file,
 order, or other thing. Add `--limit 50` to see more. On the server, use
 `make server ARGS="events --level bad"`.
@@ -42,7 +47,7 @@ confirm the email from AWS. You get an email when:
 
 - a pipeline has a bad event, or recovers from one. The first comes right away. After
   that you get at most one an hour, with everything new in it. Equal problems are
-  grouped, and anything that recovered is marked FIXED.
+  grouped, with the steps of the newest things, and anything that recovered is marked FIXED.
 - the monitor stops, or can't do its job.
 - the server is down, or a backup fails.
 
@@ -125,7 +130,8 @@ them out of the tools that your AI app may use without asking. No tool can chang
 a connector, but the AI sees the records it reads. See
 [access and safety](ACCESS.md#what-an-ai-can-do).
 
-If it can't connect, run `make mcp` yourself. It should wait and print nothing. Press
+If it can't connect, update your AI app first. It needs MCP version 2026-07-28. Then run
+`make mcp` yourself. It should wait and print nothing. Press
 Ctrl+C to stop.
 
 ## Renew your AWS sign-in
