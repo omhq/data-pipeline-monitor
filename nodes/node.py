@@ -44,9 +44,9 @@ class Node:
             )
 
         reader = READERS[chosen[0]]
-        connector = choose_connector(reader, own, approved)
+        connectors = choose_connectors(reader, own, approved)
         settings = read_settings(all_settings(reader), own)
-        return cls(reader(settings, connector, approved), settings)
+        return cls(reader(settings, connectors, approved), settings)
 
     def read_through(self, now_ms: int) -> int:
         """Say up to when nothing new can appear any more."""
@@ -78,20 +78,31 @@ class Node:
                 yield replace(record, fields={**window, **opened})
 
 
-def choose_connector(
+def connector_names(value: object) -> tuple[object, ...]:
+    """Read the connector setting, which is one name or a list of them."""
+    if value is None:
+        return ()
+
+    return tuple(value) if type(value) is list else (value,)
+
+
+def choose_connectors(
     reader: type[Reader], own: dict[str, Any], approved: Approved
-) -> Connector | None:
+) -> tuple[Connector, ...]:
     named = own.pop("connector", None)
 
     if reader.connector_type is None:
         if named is not None:
             raise InvalidConfiguration(f"{reader.name} needs no connector")
 
-        return None
+        return ()
     if named is None and reader.connector_optional:
-        return None
+        return ()
 
-    return approved.connector(named, reader.connector_type)
+    names = connector_names(named) if reader.several_connectors else (named,)
+    return tuple(
+        approved.connector(item, reader.connector_type) for item in names
+    )
 
 
 def all_settings(reader: type[Reader]) -> tuple[Setting, ...]:
@@ -156,6 +167,7 @@ def describe_reader(reader: type[Reader]) -> dict[str, Any]:
         "connectors": [] if wanted is None else kinds_of(wanted),
         "needs_connector": wanted is not None
         and not reader.connector_optional,
+        "several_connectors": reader.several_connectors,
         "settings": [item.describe() for item in all_settings(reader)],
     }
 

@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from engine.records import Finding, Level
-from engine.store import Store
+from engine.store import Happening, Store
 from monitor import alerts
 
 HOUR = alerts.INTERVAL_SECONDS
@@ -29,6 +29,7 @@ def finding(
         at_ms=START * 1000,
         level=level,
         recovered=recovered,
+        details={"thing_kind": "file"},
         **values,
     )
 
@@ -67,6 +68,33 @@ class AlertTests(unittest.TestCase):
         self.assertIn("BAD  arrives (2 times)", message)
         self.assertIn("b.json: not loaded within 5 minutes", message)
         self.assertNotIn("a.json", message)
+
+    def test_a_problem_shows_the_steps_around_it(self) -> None:
+        with self.store.transaction():
+            for number in range(30):
+                self.store.add_happening(
+                    "orders",
+                    "file",
+                    "a",
+                    Happening(
+                        "failed",
+                        "worker",
+                        str(number),
+                        (START + number - 20) * 1000,
+                        {"reason": f"try\n{number}"},
+                    ),
+                )
+
+        self.add(finding("a"), finding("a", rule="valid"))
+        self.send(START)
+        message = self.sent[0][1]
+        self.assertEqual(message.count("(steps are above)"), 1)
+        steps = [item for item in message.splitlines() if "failed" in item]
+        # The last ten until the problem, and the nine after it.
+        self.assertEqual(len(steps), 19)
+        self.assertTrue(steps[0].endswith("failed  reason: try 11"), steps)
+        self.assertTrue(steps[-1].endswith("failed  reason: try 29"), steps)
+        self.assertIn("some steps are left out", message)
 
     def test_only_a_bad_problem_has_a_recovery_worth_an_email(self) -> None:
         self.add(

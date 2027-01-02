@@ -12,8 +12,19 @@ start() {
         --read-only --tmpfs /tmp --cap-drop ALL \
         --security-opt no-new-privileges:true \
         --memory 1g --cpus 1 --pids-limit 128 \
-        --volume "$name:/data" --volume "$folder/$1:/config:ro" \
+        --volume "$name:/data" --volume "$name-access:/access:ro" \
+        --volume "$folder/$1:/config:ro" \
         "$2" > /dev/null
+}
+
+# Terraform decides what the server's own role may read, so its connector
+# follows. Connectors that you added yourself stay as they are.
+connect() {
+    docker run --rm --interactive --network none --read-only --tmpfs /tmp \
+        --cap-drop ALL --security-opt no-new-privileges:true \
+        --volume "$name:/data" --volume "$name-access:/access" \
+        --volume "$folder/config:/config:ro" \
+        "$image" connect aws < "$folder/config/connector.yaml"
 }
 
 healthy() {
@@ -40,7 +51,7 @@ rm -rf "$folder/previous"
 [[ -d "$folder/config" ]] && mv "$folder/config" "$folder/previous"
 mv "$folder/next" "$folder/config"
 
-if start config "$image" && healthy; then
+if connect && start config "$image" && healthy; then
     docker image prune --all --force > /dev/null
     echo 'The monitor is running.'
     exit 0

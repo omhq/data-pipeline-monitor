@@ -2,7 +2,7 @@ import json
 from typing import Any
 
 from collector.execution import Deadline
-from connectors.approved import Approved
+from connectors.approved import Approved, make_connector
 from connectors.aws import Aws
 from readers.base import Span
 
@@ -14,10 +14,10 @@ def span(start_ms: int, end_ms: int, seconds: float = 20) -> Span:
     return Span(start_ms, end_ms, Deadline(seconds))
 
 
-def approved(
-    code: dict[str, Any] | None = None, **items: dict[str, Any]
-) -> Approved:
-    return Approved.parse(items, code)
+def approved(python: bool = False, **items: dict[str, Any]) -> Approved:
+    return Approved(
+        {key: make_connector(value) for key, value in items.items()}, python
+    )
 
 
 def replace(found: Approved, name: str, fake: Aws) -> None:

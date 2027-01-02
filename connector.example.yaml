@@ -1,0 +1,17 @@
+# What the monitor may read on AWS. Save it with:
+#   make connect NAME=aws FILE=...
+kind: aws
+account_id: "YOUR_ACCOUNT_ID" # Keep the quotes.
+region: us-east-1
+authentication:
+  source: file
+  path: /config/aws.json # `make up` puts your sign-in here.
+  # Use a read-only role instead of your profile's own permissions.
+  # assume_role_arn: arn:aws:iam::YOUR_ACCOUNT_ID:role/YOUR_READ_ROLE
+log_groups:
+  - /your/existing/log-group
+folders:
+  - your-existing-bucket/output/
+# AWS CLI commands that may be run. Only ones that read.
+# commands:
+#   - cloudwatch get-metric-statistics

@@ -1,7 +1,7 @@
 # Backup and recovery
 
-Restarting or updating keeps your data. The server holds your definitions and the last
-seven days of events. Keep a copy of your YAML files too, for example in Git.
+Restarting or updating keeps your data. The server holds your connectors, your
+definitions, and the last seven days of events. Keep a copy of your YAML files too, for example in Git.
 
 ## EC2 backups
 
@@ -39,6 +39,9 @@ You only need this to get old events back. For a new server without them, just
    sudo cp -a /mnt/recovered$volumes/_data $volumes/_data
    docker start data-pipeline-monitor
    ```
+
+   To get back connectors that you added yourself, do the same with
+   `data-pipeline-monitor-access`.
 
 You may get an old alert again.
 

@@ -6,12 +6,14 @@ from unittest.mock import patch
 
 from connectors.errors import ReadError
 from monitor import events
+from monitor.connectors import SavedConnectors
 from monitor.status import STATUS_FILENAME, is_running, read_status
+from tests.readers.support import AWS
 
-from .support import ACCESS, MonitorTestCase, jobs
+from .support import SETTINGS, MonitorTestCase, jobs
 
 HEARTBEAT = {
-    **ACCESS,
+    **SETTINGS,
     "heartbeat": {"connector": "aws", "name": "my-monitor"},
 }
 
@@ -77,6 +79,23 @@ class ServiceTests(MonitorTestCase):
         self.assertEqual(self.levels(thing="b", limit=1), [("b", "good")])
         self.assertEqual(self.levels(pipeline="other"), [])
 
+    def test_an_event_shows_what_happened_to_the_thing(self) -> None:
+        self.start()
+        self.say(60, at="start", job="a")
+        self.say(40, at="done", job="a")
+        self.say(40, at="done", job="b")
+        self.publish("jobs", jobs())
+        self.service.cycle()
+        late, _ = events.read_events(self.data, thing="a")
+        self.assertEqual(late["level"], "bad")
+        self.assertTrue(late["trace_complete"])
+        # The trace goes on after the problem, so it shows the recovery too.
+        self.assertEqual(
+            [step["event"] for step in late["trace"]], ["started", "done"]
+        )
+        self.assertLess(late["trace"][0]["at"], late["at"])
+        self.assertLess(late["at"], late["trace"][1]["at"])
+
     def test_a_source_that_stays_unreadable_is_an_issue(self) -> None:
         self.start()
         self.publish("jobs", jobs())
@@ -127,13 +146,30 @@ class ServiceTests(MonitorTestCase):
         self.start()
         self.publish("jobs", jobs())
         self.publish("others", jobs())
-        smaller = {**ACCESS["connectors"]["aws"], "log_groups": ["/else"]}
-        self.start({"version": 1, "connectors": {"aws": smaller}})
+        self.assertTrue(self.cycle()["healthy"])
+
+        # It notices without a restart, and stops reading right away.
+        self.connect("aws", {**AWS, "log_groups": ["/else"]})
         status = self.cycle()
+        self.assertEqual(self.service.watches, {})
+        self.assertEqual(self.definitions.refused().keys(), {"jobs", "others"})
         self.assertEqual(
             status["issues"],
             ["definition_refused: jobs", "definition_refused: others"],
         )
+
+        self.connect("aws", AWS)
+        self.service.refresh()
+        self.assertEqual(self.service.watches.keys(), {"jobs", "others"})
+
+    def test_settings_that_lost_their_connector_are_an_issue(self) -> None:
+        self.start(HEARTBEAT)
+
+        with patch.object(self.logs, "request", return_value={}):
+            self.assertTrue(self.cycle()["healthy"])
+
+        SavedConnectors(self.approvals).remove("aws")
+        self.assertIn("settings_refused: heartbeat", self.cycle()["issues"][0])
 
     def test_heartbeat_reports_health_once_a_minute(self) -> None:
         self.start(HEARTBEAT)

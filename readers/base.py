@@ -47,6 +47,8 @@ class Reader(ABC):
     # None for a reader that needs no access to anything.
     connector_type: ClassVar[type[Connector] | None] = None
     connector_optional: ClassVar[bool] = False
+    # Whether a node can name a list of connectors.
+    several_connectors: ClassVar[bool] = False
 
     # How often to look, and how late a record can still appear.
     every: ClassVar[str] = "15s"
@@ -55,11 +57,12 @@ class Reader(ABC):
     def __init__(
         self,
         settings: Mapping[str, Any],
-        connector: Connector | None,
+        connectors: tuple[Connector, ...],
         approved: Approved,
     ) -> None:
         self.setting = settings
-        self.connector = connector
+        self.connectors = connectors
+        self.connector = connectors[0] if connectors else None
         self.prepare(approved)
 
     def prepare(self, approved: Approved) -> None:

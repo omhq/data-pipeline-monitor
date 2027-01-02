@@ -6,7 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from nodes.workbench import Workbench
+from nodes.node import connector_names
+from nodes.workbench import TRY_SECONDS, Workbench
 from observations.configuration import InvalidConfiguration, name
 from observations.yaml import parse_yaml
 
@@ -103,6 +104,29 @@ class Definitions:
             )
         }
 
+    def users(self, connector: str) -> list[str]:
+        """List the live definitions that read through a connector."""
+        return [
+            identifier
+            for identifier, version in self.live().items()
+            if any(
+                connector in connector_names(node.get("connector"))
+                for node in parse_yaml(version.yaml)["nodes"].values()
+            )
+        ]
+
+    def refused(self) -> dict[str, str]:
+        """Say which live definitions ask for more than is approved."""
+        answers = {
+            identifier: self.workbench.check(parse_yaml(version.yaml))
+            for identifier, version in self.live().items()
+        }
+        return {
+            identifier: answer["problem"]
+            for identifier, answer in answers.items()
+            if not answer["valid"]
+        }
+
     def show(
         self, identifier: str, number: int | None = None
     ) -> dict[str, Any]:
@@ -144,6 +168,25 @@ class Definitions:
             }
             for identifier, found in sorted(numbers.items())
         ]
+
+    def try_out(
+        self,
+        identifier: str,
+        start_ms: int,
+        end_ms: int,
+        *,
+        number: int | None = None,
+        seconds: float = TRY_SECONDS,
+    ) -> dict[str, Any]:
+        """Run the draft, or a version, over past time. Nothing is saved."""
+        found = self.show(identifier, number)
+        return {
+            "name": identifier,
+            "tried": found["showing"],
+            **self.workbench.try_out(
+                parse_yaml(found["yaml"]), start_ms, end_ms, seconds
+            ),
+        }
 
     # Changing
 

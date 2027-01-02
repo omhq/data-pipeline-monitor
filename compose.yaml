@@ -16,7 +16,10 @@ services:
       - /tmp
     volumes:
       - data:/data
-      - type: bind
+      # The monitor and the AI tools can't change what you approved.
+      - access:/access:ro
+      - &config
+        type: bind
         source: ./.local/monitor/config
         target: /config
         read_only: true
@@ -30,6 +33,28 @@ services:
       options:
         max-size: 10m
         max-file: "3"
+
+  # Only for make connect and make disconnect, which are for you.
+  connect:
+    profiles: [connect]
+    build:
+      context: .
+      target: monitor
+    image: data-pipeline-monitor
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    volumes:
+      - data:/data
+      - access:/access
+      - *config
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 128
 
   # The optional Hermes agent still runs in its own older container, with its
   # own copy of the monitor.
@@ -110,6 +135,7 @@ services:
 
 volumes:
   data:
+  access:
   runtime:
   observations:
   executor:

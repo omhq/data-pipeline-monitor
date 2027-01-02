@@ -4,13 +4,14 @@ from pathlib import Path
 from typing import Any
 
 from monitor.access import load_access
+from monitor.connectors import SavedConnectors
 from monitor.definitions import Definitions
 from monitor.service import Service
 from nodes.workbench import Workbench
 from observations.yaml import dump_yaml
 from tests.readers.support import AWS, FakeLogs
 
-ACCESS: dict[str, Any] = {"version": 1, "connectors": {"aws": AWS}}
+SETTINGS: dict[str, Any] = {"version": 1}
 
 
 def jobs(**rule: Any) -> str:
@@ -62,16 +63,29 @@ class MonitorTestCase(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.config = Path(temporary.name) / "config"
         self.data = Path(temporary.name) / "data"
+        self.approvals = Path(temporary.name) / "access"
         self.config.mkdir()
+        self.approvals.mkdir()
         self.data.mkdir()
 
-    def write(self, access: dict[str, Any]) -> None:
-        (self.config / "access.yaml").write_bytes(dump_yaml(access))
+    def write(self, settings: dict[str, Any]) -> None:
+        (self.config / "settings.yaml").write_bytes(dump_yaml(settings))
 
-    def start(self, access: dict[str, Any] = ACCESS) -> None:
-        self.write(access)
-        self.access = load_access(self.config)
-        self.logs = FakeLogs.replace_in(self.access.approved, "aws", [])
+    def connect(self, name: str, connector: dict[str, Any]) -> None:
+        """Do what a person does with make connect."""
+        SavedConnectors(self.approvals).save(
+            name, dump_yaml(connector).decode()
+        )
+
+    def start(self, settings: dict[str, Any] = SETTINGS) -> None:
+        self.write(settings)
+        self.connect("aws", AWS)
+        self.access = load_access(self.config, self.approvals)
+        saved = self.access.approved.connectors
+        assert isinstance(saved, SavedConnectors)
+        self.logs = FakeLogs(saved["aws"].setting)
+        self.logs.lines = []
+        saved.made["aws"] = saved.saved()["aws"], self.logs
         self.definitions = Definitions(
             self.data, Workbench(self.access.approved)
         )

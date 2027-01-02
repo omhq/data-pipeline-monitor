@@ -161,7 +161,7 @@ class MonitoredCaseTests(unittest.TestCase):
         )
         self.assertTrue(found["complete"], found)
         self.assertEqual(
-            [item["rule"] for item in found["findings"]],
+            [item["rule"] for item in found["examples"]],
             ["orders_are_complete", "orders_are_usual"],
         )
 

@@ -14,6 +14,7 @@ from typing import IO, Any
 from connectors.approved import Approved
 from connectors.base import Connector
 from connectors.errors import ReadError, TooMuch
+from connectors.registry import CONNECTORS
 from engine.records import Record
 from observations.configuration import InvalidConfiguration
 from observations.settings import Setting, anything_named, text
@@ -47,14 +48,15 @@ class PythonCode(Reader):
         "Run Python for anything the other readers can't do. Define "
         "read(job) and yield dictionaries, each with a time. job.start_ms is "
         "included and job.end_ms is not. job.options holds the options. "
-        "job.web(url) returns the text of a page on an approved website. If "
-        "the node names a connector, use job.sql(query, values) for a "
-        "database, or job.command(text) for a command line. The code can't "
-        "open files or use the network in any other way, and only common "
-        "standard modules can be imported."
+        "It can only read through the connectors that the node names, as one "
+        "name or a list: job.web(url) returns the text of a page, "
+        "job.sql(query, values) asks a database, and job.command(text) runs "
+        "a command line. The code can't open files or use the network in any "
+        "other way, and only common standard modules can be imported."
     )
     connector_type = Connector
     connector_optional = True
+    several_connectors = True
     main = Setting("python", "The code.", text, EXAMPLE)
     settings = (
         Setting(
@@ -70,12 +72,13 @@ class PythonCode(Reader):
     every = "1m"
 
     def prepare(self, approved: Approved) -> None:
-        if approved.code is None:
+        if not approved.python:
             raise InvalidConfiguration(
-                "Python is not allowed. A person can add code to access.yaml"
+                "Python is not allowed. A person can add python: true to "
+                "settings.yaml"
             )
 
-        self.websites = approved.code
+        self.answers = by_method(self.connectors)
         check_code(self.setting["python"])
 
     def read(self, span: Span) -> Iterator[Record]:
@@ -127,17 +130,41 @@ class PythonCode(Reader):
         taken for complete when it is not.
         """
         match question:
-            case ["web", [url]]:
-                return self.websites.read(url, span.deadline)
-            case ["sql", [str(), list()]] | ["command", [str()]]:
+            case (
+                ["web", [_]] | ["sql", [str(), list()]] | ["command", [str()]]
+            ):
                 method, arguments = question
             case _:
                 raise ReadError("refused", "The code asked something else")
 
-        if self.connector is None:
-            raise ReadError("refused", f"job.{method} needs a connector")
+        if method not in self.answers:
+            kinds = [
+                kind
+                for kind, connector in CONNECTORS.items()
+                if method in connector.methods
+            ]
+            raise ReadError(
+                "refused",
+                f"job.{method} needs a connector of kind {' or '.join(kinds)}",
+            )
 
-        return self.connector.ask(method, arguments, span.deadline)
+        return self.answers[method].ask(method, arguments, span.deadline)
+
+
+def by_method(connectors: tuple[Connector, ...]) -> dict[str, Connector]:
+    """Say which connector answers what. Two for the same is unclear."""
+    found: dict[str, Connector] = {}
+
+    for connector in connectors:
+        for method in connector.methods:
+            if method in found:
+                raise InvalidConfiguration(
+                    f"connector: Name only one that answers job.{method}"
+                )
+
+            found[method] = connector
+
+    return found
 
 
 def check_code(code: str) -> None:

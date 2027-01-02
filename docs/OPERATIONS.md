@@ -11,7 +11,8 @@ Run these from the project folder on your computer.
 | See its messages | `make logs` | `make server-logs` |
 | Stop | `make down` | `make server-stop` |
 | Start | `make up` | `make server-start` |
-| Use a changed `access.yaml` | `make restart` | `make deploy` |
+| Change what it may read | `make connect` | [See how](ACCESS.md#approve-what-it-can-read) |
+| Use a changed `settings.yaml` | `make restart` | `make deploy` |
 
 `make up`, `make deploy`, and `make server` need your AWS profile. The server ones also
 need your key. To avoid typing them each time, set them once in your terminal:
@@ -30,6 +31,11 @@ make events ARGS="--current --level bad"
 make events ARGS="--thing incoming/orders-123.json"
 ```
 
+Each event has a `trace`: what happened to that file or order, step by step, with the
+[values you keep](ENGINE.md#example). It goes on after the problem, so you can see if a
+late file did arrive. It has at most ten steps before the event and ten after. If some are
+left out, `trace_complete` is `false`.
+
 `--current` leaves out what was fixed since. `--thing` shows everything about one file,
 order, or other thing. Add `--limit 50` to see more. On the server, use
 `make server ARGS="events --level bad"`.
@@ -41,7 +47,7 @@ confirm the email from AWS. You get an email when:
 
 - a pipeline has a bad event, or recovers from one. The first comes right away. After
   that you get at most one an hour, with everything new in it. Equal problems are
-  grouped, and anything that recovered is marked FIXED.
+  grouped, with the steps of the newest things, and anything that recovered is marked FIXED.
 - the monitor stops, or can't do its job.
 - the server is down, or a backup fails.
 
@@ -49,8 +55,8 @@ Warnings are saved as events but not emailed. A new definition starts by reading
 hour, or its `lookback`, so its first email can be about that time. Stopping the monitor
 yourself also sends an email.
 
-To get pipeline alerts from your own computer too, add `alerts` to `access.yaml`, as in
-`access.example.yaml`.
+To get pipeline alerts from your own computer too, add `alerts` to
+[`settings.yaml`](SETUP.md#settings).
 
 ## Change what is monitored
 
@@ -88,6 +94,45 @@ make server ARGS="draft orders" < orders.yaml
 make server ARGS="try orders --last 6h"
 make server ARGS="publish orders"
 ```
+
+## Let an AI do it
+
+An AI app that supports MCP, such as Claude Code, can write, try, and publish definitions
+for you. Connect it once, from the project folder on your computer, with the monitor
+running:
+
+```bash
+claude mcp add pipeline-monitor -- make -sC "$PWD" mcp
+```
+
+Or connect it to the monitor on the server:
+
+```bash
+claude mcp add pipeline-monitor-server -- make -sC "$PWD" mcp-server \
+  AWS_PROFILE=YOUR_PROFILE SSH_KEY="$HOME/.ssh/YOUR_KEY.pem"
+```
+
+Then ask for what you want, such as "Watch our orders. Each one must be in the warehouse
+within 20 minutes of being placed."
+
+| Tool | What it does |
+| --- | --- |
+| `guide`, `readers` | Explains the YAML, and lists what you approved |
+| `sample` | Reads a few real records |
+| `save_draft`, `discard_draft` | Saves a draft and lists its mistakes, or throws it away |
+| `try_draft` | Runs a draft over past time |
+| `publish`, `stop` | Makes a definition live, or stops following it |
+| `list_definitions`, `show_definition` | Shows what is saved |
+| `events`, `status` | Shows what was found, and if the monitor is healthy |
+
+`publish` and `stop` change what you get alerts about. To approve those yourself, leave
+them out of the tools that your AI app may use without asking. No tool can change
+a connector, but the AI sees the records it reads. See
+[access and safety](ACCESS.md#what-an-ai-can-do).
+
+If it can't connect, update your AI app first. It needs MCP version 2026-07-28. Then run
+`make mcp` yourself. It should wait and print nothing. Press
+Ctrl+C to stop.
 
 ## Renew your AWS sign-in
 
@@ -171,7 +216,7 @@ should give a `bad` event, and nothing else should.
    terraform -chdir=infra/pipelines/lambda-s3 apply pipeline.tfplan
    ```
 
-2. Let the monitor read it. Add its bucket and log group to `access.yaml`. For EC2, add
+2. Let the monitor read it. Add its bucket and log group to your connector. For EC2, add
    them to `collection_buckets` and `collection_log_groups` in
    `infra/monitor/terraform.tfvars`, apply the plan, and run `make deploy`.
 
@@ -200,7 +245,8 @@ Run the status command. It lists any issues. Then look at the messages with
 | Issue | What to do |
 | --- | --- |
 | `node_unreadable` | The reason is shown. `not_found` means it doesn't exist. Otherwise, check the sign-in and what it may read. Nothing is called missing until it works again. |
-| `definition_refused` | `access.yaml` no longer allows what a definition uses. The messages say what. |
+| `definition_refused` | No connector allows what a definition uses. The messages say what. |
+| `settings_refused` | Alerts or the heartbeat can't use their connector. The reason is shown. |
 | `checks_of_NAME_failed` | Look at the messages for the reason |
 | `alerts_failed`, `heartbeat_failed` | Check that the AWS sign-in may send them |
 | `low_disk` | Less than 1 GB is free |
@@ -213,10 +259,12 @@ If `make server` can't connect, check that `ssh_cidr` still matches your IP addr
 
 ## Start fresh
 
-This deletes all events and saved definitions on your computer. Keep your own copy of
+This deletes all events and saved definitions on your computer. Your connectors stay. Keep your own copy of
 the YAML files.
 
 ```bash
 make down
 docker volume rm hermes-data-reliability_data
 ```
+
+To delete the connectors too, also remove `hermes-data-reliability_access`.

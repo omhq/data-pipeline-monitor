@@ -185,6 +185,37 @@ class Store:
             )
         ]
 
+    def steps_until(
+        self, pipeline: str, kind: str, thing: str, time_ms: int, limit: int
+    ) -> list[Happening]:
+        """Return the last events of a thing up to a time, oldest first."""
+        return self.steps(
+            "time_ms <= ? ORDER BY time_ms DESC, node DESC, record DESC",
+            (pipeline, kind, thing, time_ms, limit),
+        )[::-1]
+
+    def steps_after(
+        self, pipeline: str, kind: str, thing: str, time_ms: int, limit: int
+    ) -> list[Happening]:
+        """Return the first events of a thing after a time, oldest first."""
+        return self.steps(
+            "time_ms > ? ORDER BY time_ms, node, record",
+            (pipeline, kind, thing, time_ms, limit),
+        )
+
+    def steps(self, which: str, values: tuple[Any, ...]) -> list[Happening]:
+        return [
+            Happening(event, node, record, time_ms, json.loads(kept))
+            for event, node, record, time_ms, kept in self.database.execute(
+                f"""
+                SELECT event, node, record, time_ms, kept FROM happenings
+                WHERE pipeline = ? AND kind = ? AND thing = ?
+                    AND {which} LIMIT ?
+                """,
+                values,
+            )
+        ]
+
     def event_counts(self) -> dict[tuple[str, str], int]:
         return {
             (pipeline, event): count

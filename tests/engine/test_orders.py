@@ -70,7 +70,8 @@ class OrderTests(unittest.TestCase):
             found["every_shipment_delivered", "2"],
             (
                 "bad",
-                "0 of 1 ships_in delivered within 72 hours of placed",
+                "0 of 1 ships_in delivered (missing: c) "
+                "within 72 hours of placed",
             ),
         )
 

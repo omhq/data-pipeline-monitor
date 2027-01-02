@@ -1,13 +1,14 @@
 import http.client
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 from collector.execution import CollectionError, Deadline
 from observations.configuration import InvalidConfiguration
-from observations.settings import texts
+from observations.settings import Setting, texts
 
+from .base import Connector
 from .errors import ReadError, TooMuch
 
 MAX_PAGE_BYTES = 16 * 1024 * 1024
@@ -25,31 +26,55 @@ def connect(host: str, timeout: float) -> http.client.HTTPConnection:
     return http.client.HTTPSConnection(host, timeout=timeout)
 
 
-class Websites:
+def websites(value: object) -> tuple[str, ...]:
+    listed = texts(value)
+
+    for item in listed:
+        # A name only, so never an address inside the network.
+        if not HOST.fullmatch(item):
+            raise InvalidConfiguration(
+                f"Write a website as example.com, not {item}"
+            )
+
+    return listed
+
+
+class Websites(Connector):
     """Public pages that a person has approved for free code to read.
 
     The code never opens a connection. It asks for an address, and this reads
     the page if it is allowed.
     """
 
+    kind = "websites"
+    settings = (
+        Setting(
+            "websites",
+            "Websites that Python may read, without a sign-in.",
+            websites,
+            ["status.example.com"],
+        ),
+    )
+    methods = ("web",)
+
     def __init__(
-        self, allowed: tuple[str, ...], connect: Connect = connect
+        self, settings: Mapping[str, Any], connect: Connect = connect
     ) -> None:
-        self.allowed = allowed
+        super().__init__(settings)
+        self.allowed: tuple[str, ...] = settings["websites"]
         self.connect = connect
 
-    @classmethod
-    def parse(cls, value: object) -> Websites:
-        listed = texts(value)
+    def allows(self) -> dict[str, Any]:
+        return {"websites": list(self.allowed)}
 
-        for item in listed:
-            # A name only, so never an address inside the network.
-            if not HOST.fullmatch(item):
-                raise InvalidConfiguration(
-                    f"Write a website as example.com, not {item}"
-                )
+    def ask(
+        self, method: str, arguments: list[Any], deadline: Deadline
+    ) -> Any:
+        if method != "web":
+            return super().ask(method, arguments, deadline)
 
-        return cls(listed)
+        [url] = arguments
+        return self.read(url, deadline)
 
     def read(self, url: object, deadline: Deadline) -> str:
         """Return the text of one page, following approved redirects."""

@@ -10,6 +10,7 @@ from contextlib import closing
 from pathlib import Path
 
 from collector.execution import Deadline
+from connectors.base import Connector
 from engine.store import StoreError
 from nodes.workbench import Workbench
 from observations.configuration import InvalidConfiguration
@@ -43,6 +44,8 @@ class Service:
         self.watches: dict[str, Watch] = {}
         # Versions that could not start, so the reason is logged only once.
         self.refused: dict[str, Version] = {}
+        # The connectors that the watches were started with.
+        self.connectors: dict[str, Connector] = {}
         self.issues: list[str] = []
         self.reported = ["starting"]
         self.next_heartbeat = 0.0
@@ -70,9 +73,19 @@ class Service:
     def refresh(self) -> None:
         """Start, replace, and stop watches to match what is live."""
         live = self.definitions.live()
+        connectors = dict(self.access.approved.connectors)
+        changed = connectors != self.connectors
+
+        if changed:
+            # Start every watch again, so that none keeps an old access.
+            self.connectors = connectors
+            self.refused.clear()
+
+        if problem := self.access.problem():
+            self.issues.append(f"settings_refused: {problem}")
 
         for name, watch in list(self.watches.items()):
-            if live.get(name) != watch.version:
+            if changed or live.get(name) != watch.version:
                 watch.close()
                 del self.watches[name]
 
@@ -184,9 +197,9 @@ class Service:
         return self.issues
 
 
-def run(configuration: Path, directory: Path) -> None:
+def run(configuration: Path, approvals: Path, directory: Path) -> None:
     os.umask(0o027)
-    access = load_access(configuration)
+    access = load_access(configuration, approvals)
     # Docker stops a container with SIGTERM. Saved state is transactional.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     previous: list[str] | None = None

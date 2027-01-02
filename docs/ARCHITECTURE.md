@@ -30,7 +30,8 @@ added rights.
 
 | Where | What is there |
 | --- | --- |
-| `/config` | Your `access.yaml`. The monitor can't change it. |
+| `/access` | Your connectors, which say what may be read. The monitor can't change them. |
+| `/config` | Your `settings.yaml` and sign-ins. The monitor can't change them. |
 | `/data` | Definitions, events, and what each definition has seen so far. Kept when you update. |
 
 On EC2, it also tells AWS once a minute that it is healthy. If that stops, AWS emails
@@ -38,7 +39,8 @@ you.
 
 ## Events
 
-Each event has a level, a pipeline, a rule, the thing it is about, and a short message.
+Each event has a level, a pipeline, a rule, the thing it is about, a short message,
+and a trace of what happened to that thing.
 
 - The same problem is not reported twice. A late file gets one bad event, then
   one good event when it arrives.
@@ -79,10 +81,10 @@ When less than 1 GB of disk is free, the monitor reports a problem.
 | Folder | Job |
 | --- | --- |
 | `engine/` | Follows things and judges the rules |
-| `connectors/` | Where to look, and what access was approved: AWS, Snowflake, SQLite |
+| `connectors/` | Where to look, and what access was approved: AWS, Snowflake, SQLite, websites |
 | `readers/` | How to ask: logs, files, SQL, commands, Python, schedules |
 | `nodes/` | Joins the two, and brings records to the engine |
-| `monitor/` | Definitions, alerts, status, and commands |
+| `monitor/` | Definitions, alerts, status, commands, and the MCP tools |
 | `collector/` | Runs AWS CLI commands, and reads logs for Hermes |
 | `observations/` | Shared helpers, file checks, and stored logs for Hermes |
 | `aws_access/` | Signs in to AWS |
@@ -102,5 +104,7 @@ The first eight never depend on the Hermes code or the older checks.
   and no new kind of node.
 - **New kind of rule:** add a condition in `engine/rules.py` and its settings in
   `engine/definition.py`.
+- **New MCP tool:** add it to `monitor/tools.py`. `monitor/mcp.py` only speaks the
+  protocol.
 - **New Hermes tool:** add a service in `tool_boundary/services/`, list it in
   `tool_boundary/registered.py`, and add its plugin in `investigator/tools/`.

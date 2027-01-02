@@ -1,0 +1,10 @@
+version: 1
+
+# Lets definitions hold Python, which runs in a closed box. It can only read
+# through the connectors that its node names.
+# python: true
+
+# Email alerts. Leave out to only save events.
+# alerts:
+#   connector: aws
+#   topic_arn: arn:aws:sns:us-east-1:YOUR_ACCOUNT_ID:YOUR_TOPIC

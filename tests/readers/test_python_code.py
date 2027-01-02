@@ -22,9 +22,10 @@ class CodeTestCase(unittest.TestCase):
     def run_code(
         self, code: str, seconds: float = 20, **settings: Any
     ) -> list[Any]:
+        pages = {"kind": "websites", "websites": ["example.com"]}
         made = Node.create(
             {"python": code, "options": {"region": "east"}, **settings},
-            approved(code={"websites": ["example.com"]}, **self.connectors),
+            approved(python=True, pages=pages, **self.connectors),
         )
         return list(made.records(span(1000, 2000, seconds)))
 
@@ -189,7 +190,8 @@ class ClosedBoxTests(CodeTestCase):
                     "def read(job):\n"
                     f"    job._exchange.outgoing.write({message} + '\\n')\n"
                     "    job._exchange.outgoing.flush()\n"
-                    "    yield {'time': 1}\n"
+                    "    yield {'time': 1}\n",
+                    connector="pages",
                 )
                 self.assertIn(error.code, ("refused", "code_stopped"))
 
@@ -250,17 +252,29 @@ class QuestionTests(CodeTestCase):
             [found] = self.run_code(
                 "import json\n"
                 "def read(job):\n"
-                "    yield from json.loads(job.web('https://example.com/a'))\n"
+                "    yield from json.loads(job.web('https://example.com/a'))\n",
+                connector="pages",
             )
 
         self.assertEqual(found.fields["id"], "a")
         self.assertEqual(read.call_args.args[0], "https://example.com/a")
 
+    def test_it_only_reaches_the_connectors_that_its_node_names(self) -> None:
+        error = self.failure(
+            "def read(job):\n    yield job.web('https://example.com/')\n",
+            connector="shop",
+        )
+        self.assertIn("needs a connector of kind websites", error.hint)
+        self.connectors["other"] = self.connectors["shop"]
+
+        with self.assertRaisesRegex(InvalidConfiguration, "answers job.sql"):
+            self.run_code("def read(job): yield", connector=["shop", "other"])
+
     def test_code_cannot_hide_that_a_question_failed(self) -> None:
         for call, code in (
             ("sql('SELECT * FROM missing')", "query_failed"),
             ("sql('DROP TABLE orders')", "refused"),
-            ("command('sqs list-queues')", "unsupported_call"),
+            ("command('sqs list-queues')", "refused"),
             ("web('https://other.example')", "refused"),
         ):
             with self.subTest(call=call):
@@ -269,7 +283,7 @@ class QuestionTests(CodeTestCase):
                     f"    try: job.{call}\n"
                     "    except BaseException: pass\n"
                     "    return []\n",
-                    connector="shop",
+                    connector=["shop", "pages"],
                 )
                 self.assertEqual(error.code, code)
 

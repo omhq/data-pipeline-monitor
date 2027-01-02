@@ -13,7 +13,7 @@ RUN /usr/bin/python3.14 -m venv /opt/monitor \
     && /opt/monitor/bin/pip install --no-cache-dir -r requirements.txt \
     && useradd --uid 10001 --user-group --no-create-home \
         --shell /sbin/nologin monitor \
-    && install -d -m 0750 -o monitor -g monitor /data
+    && install -d -m 0750 -o monitor -g monitor /data /access
 COPY collector collector
 COPY aws_access aws_access
 COPY observations observations
@@ -22,9 +22,10 @@ COPY connectors connectors
 COPY readers readers
 COPY nodes nodes
 COPY monitor monitor
+COPY docs/ENGINE.md docs/NODES.md docs/
 ENV PYTHONDONTWRITEBYTECODE=1
 USER monitor
-VOLUME /data
+VOLUME /data /access
 HEALTHCHECK --interval=15s --timeout=10s --start-period=2m --retries=3 \
     CMD ["/opt/monitor/bin/python", "-m", "monitor.status"]
 ENTRYPOINT ["/opt/monitor/bin/python", "-m", "monitor"]

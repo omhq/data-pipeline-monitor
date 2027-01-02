@@ -52,6 +52,12 @@ def load_yaml(path: Path) -> dict[str, Any]:
 def parse_yaml(payload: bytes | str) -> dict[str, Any]:
     try:
         value = yaml.load(payload, Loader=Loader)
+    except yaml.MarkedYAMLError as error:
+        # It names a character at most, and never quotes the text.
+        line = error.problem_mark.line + 1 if error.problem_mark else 1
+        raise InvalidConfiguration(
+            f"Invalid configuration YAML on line {line}: {error.problem}"
+        ) from None
     except yaml.YAMLError, UnicodeError, RecursionError:
         raise InvalidConfiguration("Invalid configuration YAML") from None
 

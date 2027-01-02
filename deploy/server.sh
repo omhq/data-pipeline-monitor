@@ -52,14 +52,19 @@ deploy() {
     # shellcheck disable=SC2064
     trap "rm -rf -- '$staged'" EXIT
 
-    # The server gets its own access file. Your local AWS sign-in stays here.
-    output -json access > "$staged/access.yaml"
+    # The server gets its own settings. Your local AWS sign-in stays here.
+    output -json settings > "$staged/settings.yaml"
+    output -json connector > "$staged/connector.yaml"
     chmod 755 "$staged"
     chmod 644 "$staged"/*
 
     # Check with a build for this computer, before anything is sent.
     docker build --target monitor --tag "$name" "$root"
-    docker run --rm --network none --volume "$staged:/config:ro" "$name" access
+    docker run --rm --network none --volume "$staged:/config:ro" \
+        --entrypoint /bin/sh "$name" -c \
+        'python=/opt/monitor/bin/python
+        $python -m monitor connect aws < /config/connector.yaml &&
+        $python -m monitor settings'
     docker build --platform linux/amd64 --provenance=false --target monitor \
         --tag "$image" "$root"
 
@@ -71,9 +76,20 @@ deploy() {
     server cloud-init status --wait > /dev/null ||
         fail 'The server did not finish setting up. Try make server-ssh.'
 
-    tar --no-xattrs -C "$staged" -czf - access.yaml |
+    tar --no-xattrs -C "$staged" -czf - settings.yaml connector.yaml |
         server "rm -rf /srv/$name/next && mkdir -p /srv/$name/next && tar --no-same-owner -xzf - -C /srv/$name/next"
     server bash -s -- "$image" "$region" < "$root/deploy/activate.sh"
+}
+
+# Only this container can change what the monitor may read.
+change_connector() {
+    local image
+    image=$(server docker inspect --format '{{.Config.Image}}' "$name")
+    server docker run --rm --interactive --network none --read-only \
+        --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+        --volume "$name:/data" --volume "$name-access:/access" \
+        --volume "/srv/$name/config:/config:ro" \
+        "$image" "$(printf '%q ' "$@")"
 }
 
 mkdir -p "$root/.local"
@@ -81,9 +97,10 @@ mkdir -p "$root/.local"
 case "$action" in
     deploy) deploy ;;
     monitor) server docker exec --interactive "$name" /opt/monitor/bin/python -m monitor "$(printf '%q ' "$@")" ;;
+    connect | disconnect) change_connector "$action" "$@" ;;
     logs) server docker logs --tail 200 --follow "$name" ;;
     stop) server docker stop "$name" ;;
     start) server docker start "$name" ;;
     ssh) server ;;
-    *) fail 'Choose deploy, monitor, logs, stop, start, or ssh.' ;;
+    *) fail 'Choose deploy, monitor, connect, disconnect, logs, stop, start, or ssh.' ;;
 esac

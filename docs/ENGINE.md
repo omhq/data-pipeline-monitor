@@ -59,6 +59,10 @@ pipelines:
         otherwise: warning
 ```
 
+Values you `keep` also show up in the trace of each event and in emails. Keep what helps
+you see why something broke, such as `keep: {reason: message}` for the error message of a
+failed step. Don't keep private data. It is saved and can be emailed.
+
 Three full examples are tested: the
 [mock pipeline](../infra/pipelines/s3-sqs-lambda/pipelines.yaml),
 [files and ZIPs](../tests/engine/pipelines/files.yaml), and

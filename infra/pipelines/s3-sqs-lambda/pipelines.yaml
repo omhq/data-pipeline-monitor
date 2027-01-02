@@ -47,14 +47,17 @@ pipelines:
         node: loader_logs
         when: {event: output_written}
         thing: {delivery: run_id}
+        keep: {file: key}
       failed:
         node: loader_logs
         when: {event: step_failed}
         thing: {delivery: run_id}
+        keep: {stage: stage, reason: message}
       negative_amount:
         node: loader_logs
         when: {event: suspicious_amount}
         thing: {delivery: run_id}
+        keep: {orders: record_count}
       orders_stored:
         node: orders_files
         thing: {delivery: delivery}

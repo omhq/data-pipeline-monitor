@@ -1,6 +1,5 @@
 import argparse
 import sys
-import time
 from contextlib import closing
 from pathlib import Path
 from typing import Any
@@ -8,17 +7,20 @@ from typing import Any
 from collector.execution import CollectionError
 from engine.records import LEVELS
 from nodes.workbench import Workbench
-from observations.configuration import InvalidConfiguration, duration
+from observations.configuration import InvalidConfiguration
 from observations.console import configure_logging, write_json
 from observations.yaml import parse_yaml
 
-from . import events, service, status
-from .access import load_access
+from . import events, mcp, service, status
+from .access import Access, load_access
+from .connectors import SavedConnectors
 from .definitions import Definitions
 from .status import DATA
+from .tools import Tools, past
 
 CONFIGURATION = Path("/config")
-MAX_LAST_SECONDS = 31 * 86400
+# Only writable for connect and disconnect, in a container of their own.
+APPROVALS = Path("/access")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -29,8 +31,9 @@ def parser() -> argparse.ArgumentParser:
         return commands.add_parser(command, help=meaning, description=meaning)
 
     add("run", "Follow every live definition until stopped")
-    add("access", "Check access.yaml and list what it allows")
+    add("settings", "Check settings.yaml")
     add("status", "Say if the monitor is healthy")
+    add("mcp", "Let an AI write definitions, over stdin and stdout")
 
     listing = add("events", "List the newest events")
     listing.add_argument("--level", action="append", choices=LEVELS)
@@ -40,6 +43,12 @@ def parser() -> argparse.ArgumentParser:
     listing.add_argument(
         "--current", action="store_true", help="Leave out what was fixed"
     )
+
+    add("connectors", "List every connector, and which definitions use it")
+    connect = add("connect", "Save the YAML on stdin as a connector")
+    connect.add_argument("name")
+    disconnect = add("disconnect", "Delete a connector that nothing uses")
+    disconnect.add_argument("name")
 
     add("readers", "List the ways to read, and the connectors")
     sample = add("sample", "Read a few records from the node on stdin")
@@ -67,12 +76,6 @@ def parser() -> argparse.ArgumentParser:
     return found
 
 
-def past(value: str) -> tuple[int, int]:
-    """Return the start and end of the time before now."""
-    end_ms = int(time.time() * 1000)
-    return end_ms - duration(value, 60, MAX_LAST_SECONDS) * 1000, end_ms
-
-
 def with_definitions(
     args: argparse.Namespace, workbench: Workbench
 ) -> dict[str, Any] | list[dict[str, Any]]:
@@ -90,13 +93,44 @@ def with_definitions(
         if args.command == "show":
             return definitions.show(args.name, args.version)
 
-        found = definitions.show(args.name)
+        return definitions.try_out(args.name, *past(args.last))
 
-    start_ms, end_ms = past(args.last)
+
+def with_connectors(
+    args: argparse.Namespace, access: Access, definitions: Definitions
+) -> Any:
+    saved = SavedConnectors(APPROVALS)
+
+    if args.command == "connectors":
+        return [
+            {
+                "name": name,
+                "used_by": definitions.users(name),
+                "settings": parse_yaml(yaml),
+            }
+            for name, yaml in saved.saved().items()
+        ]
+    if args.command == "disconnect":
+        users = definitions.users(args.name)
+
+        if access.uses(args.name):
+            users.append("settings.yaml")
+        if users:
+            raise InvalidConfiguration(
+                f"{args.name} is still used by {', '.join(users)}"
+            )
+
+        saved.remove(args.name)
+        return {"name": args.name, "deleted": True}
+
+    saved.save(args.name, sys.stdin.read())
     return {
-        "name": found["name"],
-        "tried": found["showing"],
-        **workbench.try_out(parse_yaml(found["yaml"]), start_ms, end_ms),
+        "name": args.name,
+        "saved": True,
+        "allows": access.approved.connectors[args.name].allows(),
+        # Taking access away is always possible, so say what it stops.
+        "definitions_refused": definitions.refused(),
+        "settings_refused": access.problem(),
     }
 
 
@@ -113,13 +147,17 @@ def answer(args: argparse.Namespace) -> Any:
             current=args.current,
         )
 
-    workbench = Workbench(load_access(CONFIGURATION).approved)
+    access = load_access(CONFIGURATION, APPROVALS)
+    workbench = Workbench(access.approved)
 
-    if args.command == "access":
-        return {
-            "access": "valid",
-            **workbench.approved.describe(),
-        }
+    if args.command == "settings":
+        if problem := access.problem():
+            raise InvalidConfiguration(f"settings.yaml: {problem}")
+
+        return {"settings": "valid"}
+    if args.command in ("connectors", "connect", "disconnect"):
+        with closing(Definitions(DATA, workbench)) as definitions:
+            return with_connectors(args, access, definitions)
     if args.command == "readers":
         return workbench.describe()
     if args.command == "sample":
@@ -140,7 +178,15 @@ def main() -> None:
 
     try:
         if args.command == "run":
-            service.run(CONFIGURATION, DATA)
+            service.run(CONFIGURATION, APPROVALS, DATA)
+        elif args.command == "mcp":
+            access = load_access(CONFIGURATION, APPROVALS)
+            workbench = Workbench(access.approved)
+
+            with closing(Definitions(DATA, workbench)) as definitions:
+                mcp.serve(
+                    Tools(definitions, DATA), sys.stdin.buffer, sys.stdout
+                )
         elif args.command == "events":
             # One event on each line reads best in a terminal.
             for item in answer(args):
