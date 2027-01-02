@@ -83,14 +83,14 @@ When less than 1 GB of disk is free, the monitor reports a problem.
 | `readers/` | How to ask: logs, files, SQL, commands, Python, schedules |
 | `nodes/` | Joins the two, and brings records to the engine |
 | `monitor/` | Definitions, alerts, status, and commands |
-| `collector/` | Runs AWS commands, and reads logs for Hermes |
+| `collector/` | Runs AWS CLI commands, and reads logs for Hermes |
 | `observations/` | Shared helpers, file checks, and stored logs for Hermes |
 | `aws_access/` | Signs in to AWS |
 | `legacy_monitor/` | The older checks, kept only for Hermes until it moves |
 | `investigator/` | Hermes, and its older container |
 | `incidents/` | Hermes work queue |
 | `tool_boundary/` | Controls what Hermes can read |
-| `pipeline/` | Code for the mock pipeline in `infra/pipelines/s3-sqs-lambda` |
+| `pipeline/` | Code for the mock pipelines in `infra/pipelines` |
 | `deploy/` | Puts the monitor on EC2, backs it up, and restores it |
 | `infra/` | Terraform for the EC2 server and the mock pipelines |
 

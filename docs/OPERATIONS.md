@@ -156,6 +156,42 @@ aws logs tail /aws/lambda/mock-s3-sqs-lambda-loader \
   --profile YOUR_PROFILE --region us-east-1 --since 10m --follow
 ```
 
+## Test with many files
+
+The `lambda-s3` mock pipeline writes as many files as you ask for, until a time you
+choose. Out of every 100 files, one is never written and one has half its rows. Both
+should give a `bad` event, and nothing else should.
+
+1. In `infra/pipelines/lambda-s3`, copy `terraform.tfvars.example` to
+   `terraform.tfvars` and fill it in. Set `stop_at` to an hour from now, in UTC:
+
+   ```bash
+   terraform -chdir=infra/pipelines/lambda-s3 init
+   terraform -chdir=infra/pipelines/lambda-s3 plan -out=pipeline.tfplan
+   terraform -chdir=infra/pipelines/lambda-s3 apply pipeline.tfplan
+   ```
+
+2. Let the monitor read it. Add its bucket and log group to `access.yaml`. For EC2, add
+   them to `collection_buckets` and `collection_log_groups` in
+   `infra/monitor/terraform.tfvars`, apply the plan, and run `make deploy`.
+
+3. Publish `infra/pipelines/lambda-s3/pipelines.yaml` with your account ID in it, as in
+   [setup](SETUP.md#add-the-mock-pipeline). Name it `mock_volume`. With alerts on, you
+   get emails about the broken files.
+
+4. Run `status` every few minutes. Under `mock_volume`, look at `read_through` for
+   `files`. If it falls further and further behind the clock, there is more than the
+   monitor can handle.
+
+Then raise `files_per_minute` or `rows_per_file`, set a new `stop_at`, and apply again. Once
+`stop_at` has passed, set a new time or `""` before you apply, or AWS refuses it.
+
+To delete it, run `make stop NAME=mock_volume`, empty its bucket, then run:
+
+```bash
+terraform -chdir=infra/pipelines/lambda-s3 destroy
+```
+
 ## If something looks wrong
 
 Run the status command. It lists any issues. Then look at the messages with

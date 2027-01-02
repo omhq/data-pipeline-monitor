@@ -1,0 +1,42 @@
+version: 1
+
+nodes:
+  # The writer first says which files are coming, and how many rows each has.
+  writer_logs:
+    connector: aws
+    cloudwatch_logs: /aws/lambda/mock-lambda-s3-writer
+    filter: '{ $.event = "file_planned" }'
+
+  files:
+    connector: aws
+    s3_files: "mock-lambda-s3-YOUR_ACCOUNT_ID-us-east-1/output/{hour:%Y-%m-%dT%H}/{file}.json"
+    written_within: 2h
+    open: json
+    columns:
+      record_id: whole_number
+      customer_id: text
+      ordered_at: timestamp
+      amount: number
+
+pipelines:
+  mock_volume:
+    things:
+      file: {}
+
+    events:
+      planned:
+        node: writer_logs
+        when: {event: file_planned}
+        thing: {file: file}
+        keep: {rows: rows}
+      stored:
+        node: files
+        thing: {file: file}
+        keep: {rows: rows, problem: problem}
+
+    rules:
+      files_arrive: {after: planned, expect: stored, within: 5m}
+      files_are_complete:
+        value: stored.rows
+        equals: {value: planned.rows}
+      files_are_valid: {value: stored.problem, equals: ""}

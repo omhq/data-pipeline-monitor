@@ -15,7 +15,7 @@ PAGE = 1000
 MAX_LINES = 10
 MAX_EXAMPLES = 3
 MAX_TEXT = 300
-# Linux allows 128 KiB for one argument of a command.
+# Amazon SNS allows 256 KiB.
 MAX_BYTES = 100_000
 
 type Publish = Callable[[str, str], None]

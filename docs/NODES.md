@@ -85,7 +85,7 @@ nodes:
 nodes:
   orders:
     connector: my_aws
-    s3_files: "my-bucket/output/{day}/{order_id}.json"
+    s3_files: "my-bucket/output/{day:%Y-%m-%d}/{order_id}.json"
     open: json
     columns:
       order_id: text
@@ -103,8 +103,12 @@ are wrong, and is empty when all is well. It never includes your data.
   `any`.
 - A file that is too large or archived has no `rows` or `problem`, so its rules give a
   warning.
-- Every look lists the whole folder. Use it for thousands of files, not millions.
-- Opening a file takes about a second.
+- The first part of the name can be a date in UTC, made of `%Y`, `%m`, `%d`, and `%H`.
+  Then only recent dates are listed, however many files there are. `written_within`
+  says how long after the start of that date a file can still arrive. It is `48h` unless
+  you change it, and later files are not seen.
+- Without a date, every look lists the whole folder. Use that for thousands of files,
+  not millions.
 - S3 only shows the last copy of a file. If one was replaced before the monitor
   looked, the earlier copy is not seen.
 

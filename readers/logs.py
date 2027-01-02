@@ -4,14 +4,14 @@ from typing import Any
 
 from connectors.approved import Approved
 from connectors.aws import Aws
-from connectors.errors import ReadError, TooMuch
+from connectors.errors import ReadError
 from engine.records import Record
 from observations.configuration import InvalidConfiguration
 from observations.settings import Setting, text, text_or_empty
 
 from .base import Reader, Span
 
-PAGE_EVENTS = 1000
+PAGE_EVENTS = 10_000  # The most that AWS allows.
 
 
 class CloudWatchLogs(Reader):
@@ -48,19 +48,21 @@ class CloudWatchLogs(Reader):
             )
 
     def read(self, span: Span) -> Iterator[Record]:
-        token = None
-        size = PAGE_EVENTS
+        assert isinstance(self.connector, Aws)
+        parameters: dict[str, Any] = {
+            "logGroupName": self.setting["cloudwatch_logs"],
+            "startTime": span.start_ms,
+            "endTime": span.end_ms,
+            "limit": PAGE_EVENTS,
+        }
+
+        if self.setting["filter"]:
+            parameters["filterPattern"] = self.setting["filter"]
 
         while True:
-            try:
-                page = self.page(span, size, token)
-            except TooMuch:
-                # One line can be a megabyte, so ask for fewer of them.
-                if size == 1:
-                    raise
-
-                size = max(1, size // 10)
-                continue
+            page = self.connector.request(
+                "logs", "filter_log_events", parameters, span.deadline
+            )
 
             for event in page.get("events", []):
                 yield record_of(event)
@@ -69,28 +71,10 @@ class CloudWatchLogs(Reader):
 
             if following is None:
                 return
-            if following == token:
+            if following == parameters.get("nextToken"):
                 raise ReadError("invalid_aws_response")
 
-            token = following
-
-    def page(self, span: Span, size: int, token: str | None) -> dict[str, Any]:
-        assert isinstance(self.connector, Aws)
-        arguments = [
-            f"--log-group-name={self.setting['cloudwatch_logs']}",
-            f"--start-time={span.start_ms}",
-            f"--end-time={span.end_ms}",
-            f"--limit={size}",
-        ]
-
-        if self.setting["filter"]:
-            arguments.append(f"--filter-pattern={self.setting['filter']}")
-        if token is not None:
-            arguments.append(f"--next-token={token}")
-
-        return self.connector.call(
-            "logs", "filter-log-events", arguments, span.deadline
-        )
+            parameters["nextToken"] = following
 
 
 def record_of(event: dict[str, Any]) -> Record:

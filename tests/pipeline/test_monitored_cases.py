@@ -28,11 +28,11 @@ class FakeAws(FakeFiles):
 
     logs: FakeLogs
 
-    def call(self, service: str, *rest: Any) -> dict[str, Any]:
+    def request(self, service: str, *rest: Any) -> dict[str, Any]:
         if service == "logs":
-            return self.logs.call(service, *rest)
+            return self.logs.request(service, *rest)
 
-        return super().call(service, *rest)
+        return super().request(service, *rest)
 
 
 class MonitoredCaseTests(unittest.TestCase):

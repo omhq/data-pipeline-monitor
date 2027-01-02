@@ -97,6 +97,11 @@ class CommandTests(unittest.TestCase):
             ):
                 self.read(command)
 
+    def test_the_aws_cli_is_never_given_a_local_file(self) -> None:
+        for value in ("file:///config/aws.json", "fileb://x"):
+            with self.assertRaisesRegex(ReadError, "unsupported_name"):
+                self.read(f"{METRICS} --metric-name {value}")
+
     def test_a_shell_is_never_involved(self) -> None:
         self.assertEqual(
             split_command("sqs x --a '$(rm) ; b' --c d /tmp/out")[1],

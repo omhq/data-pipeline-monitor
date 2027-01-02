@@ -8,7 +8,6 @@ import time
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
-from typing import Any
 
 from collector.execution import Deadline
 from engine.store import StoreError
@@ -19,12 +18,11 @@ from observations.files import install_bytes
 from . import alerts
 from .access import SEND_SECONDS, Access, load_access
 from .definitions import Definitions, Version
+from .status import STATUS_FILENAME
 from .watch import Watch
 
-STATUS_FILENAME = "status.json"
 CYCLE_SECONDS = 15
 HEARTBEAT_SECONDS = 60
-STALE_SECONDS = 600
 MINIMUM_FREE_BYTES = 1024**3
 METRIC_NAMESPACE = "DataPipelineMonitor"
 LOGGER = logging.getLogger(__name__)
@@ -146,13 +144,10 @@ class Service:
         self.next_heartbeat = time.monotonic() + HEARTBEAT_SECONDS
         self.attempt(
             "heartbeat",
-            lambda: heartbeat.connector.call(
+            lambda: heartbeat.connector.request(
                 "cloudwatch",
-                "put-metric-data",
-                [
-                    f"--namespace={METRIC_NAMESPACE}",
-                    f"--metric-data={json.dumps([metric])}",
-                ],
+                "put_metric_data",
+                {"Namespace": METRIC_NAMESPACE, "MetricData": [metric]},
                 Deadline(SEND_SECONDS),
             ),
         )
@@ -225,26 +220,3 @@ def run(configuration: Path, directory: Path) -> None:
                     time.sleep(max(0, CYCLE_SECONDS - spent))
         except KeyboardInterrupt:
             LOGGER.info("Monitoring stopped.")
-
-
-def read_status(directory: Path) -> dict[str, Any]:
-    path = directory / STATUS_FILENAME
-
-    if not path.exists():
-        return {"healthy": False, "issues": ["starting"], "alive_at": 0}
-
-    status = json.loads(path.read_text())
-
-    if not is_recent(status):
-        return {**status, "healthy": False, "issues": ["monitor_stopped"]}
-
-    return status
-
-
-def is_recent(status: dict[str, Any]) -> bool:
-    return time.time() - status.get("alive_at", 0) <= STALE_SECONDS
-
-
-def is_running(directory: Path) -> bool:
-    """Say if the loop is turning, whatever it found."""
-    return is_recent(read_status(directory))

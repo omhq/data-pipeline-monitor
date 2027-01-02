@@ -12,12 +12,12 @@ from observations.configuration import InvalidConfiguration, duration
 from observations.console import configure_logging, write_json
 from observations.yaml import parse_yaml
 
-from . import events, service
+from . import events, service, status
 from .access import load_access
 from .definitions import Definitions
+from .status import DATA
 
 CONFIGURATION = Path("/config")
-DATA = Path("/data")
 MAX_LAST_SECONDS = 31 * 86400
 
 
@@ -31,7 +31,6 @@ def parser() -> argparse.ArgumentParser:
     add("run", "Follow every live definition until stopped")
     add("access", "Check access.yaml and list what it allows")
     add("status", "Say if the monitor is healthy")
-    add("running", "Exit with 0 if the monitor is running")
 
     listing = add("events", "List the newest events")
     listing.add_argument("--level", action="append", choices=LEVELS)
@@ -103,7 +102,7 @@ def with_definitions(
 
 def answer(args: argparse.Namespace) -> Any:
     if args.command == "status":
-        return service.read_status(DATA)
+        return status.read_status(DATA)
     if args.command == "events":
         return events.read_events(
             DATA,
@@ -142,8 +141,6 @@ def main() -> None:
     try:
         if args.command == "run":
             service.run(CONFIGURATION, DATA)
-        elif args.command == "running":
-            sys.exit(0 if service.is_running(DATA) else 1)
         elif args.command == "events":
             # One event on each line reads best in a terminal.
             for item in answer(args):

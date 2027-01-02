@@ -2,8 +2,9 @@ data "aws_partition" "current" {}
 
 locals {
   partition          = data.aws_partition.current.partition
-  evidence_bucket    = "arn:${local.partition}:s3:::${var.evidence_bucket_name}"
+  approved_buckets   = distinct(concat([var.evidence_bucket_name], var.collection_buckets))
   evidence_prefixes  = ["input", "output", "runs"]
+  approved_folders   = [for pair in setproduct(local.approved_buckets, local.evidence_prefixes) : "${pair[0]}/${pair[1]}/"]
   heartbeat_metrics  = "DataPipelineMonitor"
   approved_logs      = distinct(concat([var.evidence_log_group], var.collection_log_groups))
   approved_log_group = "arn:${local.partition}:logs:${var.aws_region}:${var.expected_account_id}:log-group"
@@ -37,13 +38,13 @@ resource "aws_iam_role_policy" "read_pipelines" {
       {
         Effect    = "Allow"
         Action    = "s3:ListBucket"
-        Resource  = local.evidence_bucket
+        Resource  = [for bucket in local.approved_buckets : "arn:${local.partition}:s3:::${bucket}"]
         Condition = { StringLike = { "s3:prefix" = [for prefix in local.evidence_prefixes : "${prefix}/*"] } }
       },
       {
         Effect   = "Allow"
         Action   = "s3:GetObject"
-        Resource = [for prefix in local.evidence_prefixes : "${local.evidence_bucket}/${prefix}/*"]
+        Resource = [for folder in local.approved_folders : "arn:${local.partition}:s3:::${folder}*"]
       },
       {
         Effect   = "Allow"

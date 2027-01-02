@@ -99,12 +99,12 @@ class RunnerTests(unittest.TestCase):
             runner = self.runner(definition(), store)
             node = runner.nodes["app"]
             assert isinstance(node.reader.connector, Aws)
-            working = self.logs.call
+            working = self.logs.request
 
             def broken(*_: object) -> dict[str, Any]:
                 raise ReadError("access_denied")
 
-            setattr(node.reader.connector, "call", broken)
+            setattr(node.reader.connector, "request", broken)
 
             with self.assertLogs("nodes.runner"):
                 self.assertEqual(self.catch_up(runner, 180 * MINUTE), [])
@@ -112,7 +112,7 @@ class RunnerTests(unittest.TestCase):
             state = runner.states["app"]
             self.assertEqual(state.problem, "access_denied")
             self.assertEqual(state.problem_since_ms, 180 * MINUTE)
-            setattr(node.reader.connector, "call", working)
+            setattr(node.reader.connector, "request", working)
             # Nothing was lost: it goes on from where it first began.
             self.assertIn(("b", "bad"), self.catch_up(runner, 200 * MINUTE))
             self.assertIsNone(state.problem)
@@ -121,20 +121,22 @@ class RunnerTests(unittest.TestCase):
         with closing(Store(":memory:")) as store:
             runner = self.runner(definition(lookback="4h"), store)
             node = runner.nodes["app"]
-            working = self.logs.call
+            working = self.logs.request
 
             def limited(
-                service: str, operation: str, given: list[str], deadline: Any
+                service: str,
+                operation: str,
+                given: dict[str, Any],
+                deadline: Any,
             ) -> dict[str, Any]:
-                values = dict(item[2:].split("=", 1) for item in given)
-                length = int(values["end-time"]) - int(values["start-time"])
+                length = given["endTime"] - given["startTime"]
 
                 if length > 20 * MINUTE:
                     raise TooMuch("upstream_response_too_large")
 
                 return working(service, operation, given, deadline)
 
-            setattr(node.reader.connector, "call", limited)
+            setattr(node.reader.connector, "request", limited)
             found = []
 
             with self.assertLogs("nodes.runner"):

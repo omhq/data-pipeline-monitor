@@ -10,6 +10,7 @@ from collector.providers.aws.process import run_json
 from observations.configuration import InvalidConfiguration
 from observations.settings import Setting, anything_named, text, texts
 
+from .aws_session import AwsSession, sign_in_with
 from .command_line import CommandLine, split_command
 from .errors import ReadError, TooMuch
 
@@ -114,7 +115,10 @@ class Aws(CommandLine):
                 "Check account_id, region, and authentication"
             ) from None
 
-        self.client = AwsClient(AwsIdentity.load(dict(settings)), run_large)
+        identity = AwsIdentity.load(dict(settings))
+        self.session = AwsSession(identity.region, sign_in_with(identity))
+        # Only for commands that a person writes as AWS CLI text.
+        self.client = AwsClient(identity, run_large)
 
     def allows(self) -> dict[str, Any]:
         return {
@@ -153,7 +157,7 @@ class Aws(CommandLine):
         return service, operation, options
 
     def command(self, text: str, deadline: Deadline) -> Mapping[str, Any]:
-        answer = self.call(*self.parts(text), deadline)
+        answer = self.run(*self.parts(text), deadline)
 
         # Half an answer must never pass for all of it.
         if answer.get("IsTruncated") or any(map(answer.get, MORE_PAGES)):
@@ -161,14 +165,28 @@ class Aws(CommandLine):
 
         return answer
 
-    def call(
+    def request(
+        self,
+        service: str,
+        operation: str,
+        parameters: dict[str, Any],
+        deadline: Deadline,
+    ) -> dict[str, Any]:
+        """Ask AWS directly. Readers check first that it is approved."""
+        return self.session.request(service, operation, parameters, deadline)
+
+    def read_file(
+        self, bucket: str, key: str, etag: str, deadline: Deadline
+    ) -> bytes:
+        return self.session.read_file(bucket, key, etag, deadline)
+
+    def run(
         self,
         service: str,
         operation: str,
         arguments: list[str],
         deadline: Deadline,
     ) -> dict[str, Any]:
-        """Make one call. Readers check first that it is approved."""
         # The AWS CLI would replace such a value with a file of our own.
         if any(FROM_A_FILE.search(item) for item in arguments):
             raise ReadError("unsupported_name", "A name can't be a file://")

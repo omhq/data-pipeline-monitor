@@ -26,7 +26,7 @@ ENV PYTHONDONTWRITEBYTECODE=1
 USER monitor
 VOLUME /data
 HEALTHCHECK --interval=15s --timeout=10s --start-period=2m --retries=3 \
-    CMD ["/opt/monitor/bin/python", "-m", "monitor", "running"]
+    CMD ["/opt/monitor/bin/python", "-m", "monitor.status"]
 ENTRYPOINT ["/opt/monitor/bin/python", "-m", "monitor"]
 CMD ["run"]
 
