@@ -106,8 +106,8 @@ claude mcp add pipeline-monitor-server -- make -sC "$PWD" mcp-server \
   AWS_PROFILE=YOUR_PROFILE SSH_KEY="$HOME/.ssh/YOUR_KEY.pem"
 ```
 
-Then ask for what you want, such as "Watch the files in my-bucket/output. Each one must
-be loaded within 20 minutes."
+Then ask for what you want, such as "Watch our orders. Each one must be in the warehouse
+within 20 minutes of being placed."
 
 | Tool | What it does |
 | --- | --- |
